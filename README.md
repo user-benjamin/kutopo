@@ -14,7 +14,8 @@ running on which node, and can I trust what I'm seeing?"*
 
 ## Quickstart
 
-Requires a kubeconfig whose user can `list` nodes and pods (read-only).
+Requires a kubeconfig with read-only `list` and `watch` permissions on nodes
+and on pods across all namespaces.
 
 ```sh
 go build -o kutopo .
@@ -33,9 +34,9 @@ its pods' phases freeze at the last report — a dead node happily shows a scree
 full of "Running" pods forever. kutopo joins every pod against its node's
 readiness and its `deletionTimestamp`:
 
-- Pods on a non-reporting node render **gray with a dashed ring — "stale"** —
-  because "we don't know" is information, and repeating a dead kubelet's last
-  words is not.
+- Pods on a missing or unready node render **gray with a dashed ring**.
+  If a node disappears first, its pods remain under **Missing node** until
+  the cache catches up. Pods awaiting placement appear under **Unscheduled**.
 - Pods marked for deletion render as **terminating**, distinct from healthy ones.
 
 This rule exists because of a real incident, not a thought experiment — see
@@ -43,16 +44,15 @@ This rule exists because of a real incident, not a thought experiment — see
 
 ## How it works
 
-A single Go binary: client-go **informers** maintain a watch-based in-memory
-mirror of your cluster's nodes and pods — after the initial sync, kutopo sends
-the API server **zero requests** while the cluster is idle, and changes land
-in the cache within milliseconds. `/api/topology` serves normalized snapshots
-from that mirror in microseconds, alongside a static UI (vis-network, vendored
-and compiled into the binary via `go:embed` — no CDN, no build step, no runtime
-dependencies). If the watch stream degrades, the payload and UI say so
-(`staleSince`) rather than presenting old data as current. Architecture
-rationale, including the options that lost, lives in
-[docs/adr/](docs/adr/).
+The Go binary embeds the UI and vis-network via `go:embed`. Client-go
+**informers** keep an in-memory mirror of nodes and pods. Browser polls of
+`/api/topology` read from memory. Client-go renews watches and can list
+resources again when a watch breaks.
+
+If either stream closes or fails to connect, `staleSince` records when the
+interruption began. The UI warns on its next poll and keeps the warning
+until both streams recover. A silent network stall can go undetected until
+the connection reports a failure. See [ADR-0003](docs/adr/ADR-0003-informers-over-per-request-lists.md).
 
 ## Positioning
 
@@ -64,6 +64,10 @@ rationale, including the options that lost, lives in
 | Octant (archived 2023) | Local-binary + browser dashboard | The delivery model, revived, for topology |
 
 ## Roadmap
+
+The [path to V1](ROADMAP.md) tracks the remaining work on the node map
+and a proposal for Service and application views. [SCOPE.md](SCOPE.md)
+defines what ships in V1.
 
 - **V1:** `kubectl-` plugin naming, multi-OS release binaries, kind e2e,
   `docs/rbac.yaml` sample.
