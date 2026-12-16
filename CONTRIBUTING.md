@@ -34,7 +34,12 @@ rebuild and restart to see UI changes.
 ```sh
 go vet ./...
 go test ./...
+node --test tests/console.test.js
 ```
+
+The console tests use Node's built-in test runner and the vendored vis-network
+data set. They need no package installation. Building and running kutopo
+still requires only Go and a kubeconfig.
 
 Logic that touches the Kubernetes API should be testable against the client-go
 fake clientset (`k8s.io/client-go/kubernetes/fake`) — no live cluster required.
