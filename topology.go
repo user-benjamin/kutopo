@@ -22,18 +22,21 @@ type NodeInfo struct {
 }
 
 type PodInfo struct {
-	Namespace       string    `json:"namespace"`
-	Name            string    `json:"name"`
-	Node            string    `json:"node"`
-	Phase           string    `json:"phase"`
-	Terminating     bool      `json:"terminating"`
-	Stale           bool      `json:"stale"`
-	Restarts        int32     `json:"restarts"`
-	ReadyContainers int       `json:"readyContainers"`
-	TotalContainers int       `json:"totalContainers"`
-	Owner           string    `json:"owner"`
-	Images          []string  `json:"images"`
-	CreatedAt       time.Time `json:"createdAt"`
+	Namespace       string                 `json:"namespace"`
+	Name            string                 `json:"name"`
+	Node            string                 `json:"node"`
+	Phase           string                 `json:"phase"`
+	Health          string                 `json:"health"`
+	ReadyCondition  corev1.ConditionStatus `json:"readyCondition"`
+	Containers      []ContainerInfo        `json:"containers"`
+	Terminating     bool                   `json:"terminating"`
+	Stale           bool                   `json:"stale"`
+	Restarts        int32                  `json:"restarts"`
+	ReadyContainers int                    `json:"readyContainers"`
+	TotalContainers int                    `json:"totalContainers"`
+	Owner           string                 `json:"owner"`
+	Images          []string               `json:"images"`
+	CreatedAt       time.Time              `json:"createdAt"`
 }
 
 type Snapshot struct {
@@ -91,14 +94,6 @@ func assembleSnapshot(kubeContext string, nodes []*corev1.Node, pods []*corev1.P
 	}
 
 	for _, p := range pods {
-		var restarts int32
-		readyContainers := 0
-		for _, cs := range p.Status.ContainerStatuses {
-			restarts += cs.RestartCount
-			if cs.Ready {
-				readyContainers++
-			}
-		}
 		owner := ""
 		if len(p.OwnerReferences) > 0 {
 			owner = p.OwnerReferences[0].Kind
@@ -107,14 +102,12 @@ func assembleSnapshot(kubeContext string, nodes []*corev1.Node, pods []*corev1.P
 		for _, c := range p.Spec.Containers {
 			images = append(images, c.Image)
 		}
-		snap.Pods = append(snap.Pods, PodInfo{
+		pod := PodInfo{
 			Namespace:       p.Namespace,
 			Name:            p.Name,
 			Node:            p.Spec.NodeName,
 			Phase:           string(p.Status.Phase),
 			Terminating:     p.DeletionTimestamp != nil,
-			Restarts:        restarts,
-			ReadyContainers: readyContainers,
 			TotalContainers: len(p.Spec.Containers),
 			Owner:           owner,
 			Images:          images,
@@ -122,7 +115,9 @@ func assembleSnapshot(kubeContext string, nodes []*corev1.Node, pods []*corev1.P
 			// A missing node is as uncertain as a NotReady node. A pod
 			// awaiting scheduling has no node report to distrust.
 			Stale: p.Spec.NodeName != "" && !nodeReady[p.Spec.NodeName],
-		})
+		}
+		pod.setHealth(&p.Status)
+		snap.Pods = append(snap.Pods, pod)
 	}
 
 	sort.Slice(snap.Nodes, func(i, j int) bool { return snap.Nodes[i].Name < snap.Nodes[j].Name })

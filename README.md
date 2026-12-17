@@ -29,17 +29,24 @@ exactly as with kubectl.
 
 ## The map doesn't lie to you
 
-A pod's `phase` is written by its node's kubelet. When a node stops reporting,
-its pods' phases freeze at the last report — a dead node happily shows a screen
-full of "Running" pods forever. kutopo joins every pod against its node's
-readiness and its `deletionTimestamp`:
+A pod can be Running while its readiness probe fails or a container keeps
+restarting. The map shows **Ready** in green only when a Running pod has
+`Ready=True` on a ready node. Select a pod to compare its health with the
+raw phase, readiness condition and individual container reports.
 
 - Pods on a missing or unready node render **gray with a dashed ring**.
   If a node disappears first, its pods remain under **Missing node** until
   the cache catches up. Pods awaiting placement appear under **Unscheduled**.
-- Pods marked for deletion render as **terminating**, distinct from healthy ones.
+- **Stale** takes precedence over **Terminating**, which takes precedence
+  over the last reported container state.
+- A Running pod with `Ready=False` shows **Not Ready**. A readiness gate
+  can keep it there even with all containers ready. Missing or unknown
+  readiness shows **Unknown**.
+- **CrashLoopBackOff**, **ImagePullBackOff** and **ErrImagePull** identify
+  current failures in app or init containers. The details panel also shows
+  previous exit reasons and codes when available.
 
-This rule exists because of a real incident, not a thought experiment — see
+The incident behind these rules and the full precedence order are in
 [ADR-0002](docs/adr/ADR-0002-join-pod-phase-with-node-readiness.md).
 
 ## How it works

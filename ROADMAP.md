@@ -29,7 +29,7 @@ The checklist below turns the review of `5fa0d54` into testable outcomes.
 
 - [x] Refresh the open detail panel when the selected resource changes.
   Close it when the resource disappears.
-- [ ] Distinguish a Running pod with a failing Ready condition from a
+- [x] Distinguish a Running pod with a failing Ready condition from a
   ready pod. Preserve stale and terminating status precedence.
 - [ ] Prevent adjacent rows from overlapping. Test the [map layout](static/index.html)
   with five nodes and at least 17 pods on the first node, then document

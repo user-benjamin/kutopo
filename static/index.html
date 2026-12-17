@@ -94,6 +94,8 @@
   }
   #panel.open { display: flex; }
   #panel h2 { font-size: 13px; font-weight: 650; word-break: break-all; }
+  #panel .container { border-top: 1px solid var(--baseline); padding-top: 8px; }
+  #panel .container h3 { font-size: 12.5px; margin-bottom: 4px; overflow-wrap: anywhere; }
   #panel .kv { font-size: 12.5px; color: var(--ink-2); display: grid; grid-template-columns: 88px 1fr; gap: 3px 8px; }
   #panel .kv dt { color: var(--ink-muted); }
   #panel .kv dd { word-break: break-all; }
@@ -147,19 +149,22 @@
 const S = getComputedStyle(document.documentElement);
 const C = name => S.getPropertyValue(name).trim();
 const STATUS = {
-  Running:     { color: C("--status-good"),     label: "Running" },
-  Pending:     { color: C("--status-warning"),  label: "Pending" },
-  Terminating: { color: C("--status-serious"),  label: "Terminating" },
-  Failed:      { color: C("--status-critical"), label: "Failed" },
-  Succeeded:   { color: C("--ink-muted"),       label: "Succeeded" },
-  Stale:       { color: C("--ink-muted"),       label: "Stale", dashed: true },
+  Ready:            { color: C("--status-good"),     label: "Ready" },
+  NotReady:         { color: C("--status-warning"),  label: "Not Ready" },
+  Pending:          { color: C("--status-warning"),  label: "Pending" },
+  CrashLoopBackOff: { color: C("--status-critical"), label: "CrashLoopBackOff" },
+  ImagePullBackOff: { color: C("--status-critical"), label: "ImagePullBackOff" },
+  ErrImagePull:     { color: C("--status-critical"), label: "ErrImagePull" },
+  Terminating:      { color: C("--status-serious"),  label: "Terminating" },
+  Failed:           { color: C("--status-critical"), label: "Failed" },
+  Succeeded:        { color: C("--ink-muted"),       label: "Completed" },
+  Unknown:          { color: C("--ink-muted"),       label: "Unknown" },
+  Stale:            { color: C("--ink-muted"),       label: "Stale", dashed: true },
 };
 
-// Status precedence: an untrustworthy report beats the report itself.
+// The snapshot owns precedence. An unfamiliar health value must never be green.
 function podStatus(p) {
-  if (p.stale) return "Stale";
-  if (p.terminating) return "Terminating";
-  return STATUS[p.phase] ? p.phase : "Stale";
+  return Object.hasOwn(STATUS, p.health) ? p.health : "Unknown";
 }
 
 const truncate = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
@@ -219,6 +224,7 @@ function vertexForPod(p, pos, big) {
   const st = STATUS[podStatus(p)];
   return {
     id: "pod:" + p.namespace + "/" + p.name,
+    title: st.label,
     label: truncate(p.name, big ? 40 : 22) + (p.restarts > 0 ? "  ↺" + p.restarts : ""),
     shape: "dot", size: big ? 11 : 8,
     x: pos.x, y: pos.y,
@@ -325,14 +331,18 @@ function render(snap) {
   document.getElementById("counts").textContent =
     snap.nodes.length + " nodes · " + snap.pods.length + " pods";
   const tally = {};
-  for (const p of snap.pods) tally[podStatus(p)] = (tally[podStatus(p)] || 0) + 1;
+  for (const p of snap.pods) {
+    const status = podStatus(p);
+    tally[status] = (tally[status] || 0) + 1;
+  }
   document.getElementById("legend").innerHTML = Object.entries(STATUS)
+    .filter(([key]) => tally[key])
     .map(([key, st]) => {
       const dot = st.dashed
         ? '<span class="dot stale"></span>'
         : '<span class="dot" style="background:' + st.color + '"></span>';
       return '<span class="lg">' + dot + st.label +
-             ' <span class="count">' + (tally[key] || 0) + "</span></span>";
+             ' <span class="count">' + tally[key] + "</span></span>";
     })
     .join("");
 
@@ -356,7 +366,7 @@ function renderTree(snap, groups) {
       const pdot = st.dashed
         ? '<span class="dot stale"></span>'
         : '<span class="dot" style="background:' + st.color + '"></span>';
-      html += '<div class="titem tpod" data-id="pod:' + esc(p.namespace) + "/" + esc(p.name) + '">' +
+      html += '<div class="titem tpod" title="' + st.label + '" data-id="pod:' + esc(p.namespace) + "/" + esc(p.name) + '">' +
         pdot + esc(p.name) + "</div>";
     }
   }
@@ -399,14 +409,14 @@ function logEvent(sevKey, msg) {
 
 function diffIntoTicker(prev, next) {
   if (!prev) {
-    logEvent("Running", "topology loaded: " + next.nodes.length + " nodes, " + next.pods.length + " pods");
+    logEvent("Ready", "topology loaded: " + next.nodes.length + " nodes, " + next.pods.length + " pods");
     return;
   }
   const prevNodes = new Map(prev.nodes.map(n => [n.name, n.ready]));
   for (const n of next.nodes) {
-    if (!prevNodes.has(n.name)) logEvent(n.ready ? "Running" : "Failed", "node " + n.name + " appeared");
+    if (!prevNodes.has(n.name)) logEvent(n.ready ? "Ready" : "Failed", "node " + n.name + " appeared");
     else if (prevNodes.get(n.name) !== n.ready) {
-      logEvent(n.ready ? "Running" : "Failed", "node " + n.name + ": " + (n.ready ? "NotReady → Ready" : "Ready → NOT READY"));
+      logEvent(n.ready ? "Ready" : "Failed", "node " + n.name + ": " + (n.ready ? "NotReady → Ready" : "Ready → NOT READY"));
     }
     prevNodes.delete(n.name);
   }
@@ -417,10 +427,10 @@ function diffIntoTicker(prev, next) {
   for (const p of next.pods) {
     const old = prevPods.get(key(p));
     const st = podStatus(p);
-    if (!old) logEvent(st, "pod " + key(p) + " appeared (" + st + ")");
+    if (!old) logEvent(st, "pod " + key(p) + " appeared (" + STATUS[st].label + ")");
     else {
       const oldSt = podStatus(old);
-      if (oldSt !== st) logEvent(st, "pod " + key(p) + ": " + oldSt + " → " + st);
+      if (oldSt !== st) logEvent(st, "pod " + key(p) + ": " + STATUS[oldSt].label + " → " + STATUS[st].label);
       if (p.restarts > old.restarts) {
         logEvent("Failed", "pod " + key(p) + " restarted (↺" + p.restarts + ")");
       }
@@ -435,6 +445,22 @@ function diffIntoTicker(prev, next) {
 function closePanel() {
   panelId = null;
   document.getElementById("panel").classList.remove("open");
+}
+
+function containerDetails(c) {
+  let state = esc(c.state);
+  if (c.reason) state += " · " + esc(c.reason);
+  if (c.exitCode != null) state += " · exit " + esc(c.exitCode);
+  let html = '<section class="container"><h3>' + esc(c.name) + (c.init ? " (init)" : "") +
+    '</h3><dl class="kv">' +
+    "<dt>state</dt><dd>" + state + "</dd>" +
+    "<dt>ready</dt><dd>" + (c.ready ? "yes" : "no") + "</dd>" +
+    "<dt>restarts</dt><dd>" + esc(c.restarts) + "</dd>";
+  if (c.lastExit) {
+    html += "<dt>last exit</dt><dd>" + esc(c.lastExit.reason || "Terminated") +
+      " · exit " + esc(c.lastExit.code) + "</dd>";
+  }
+  return html + "</dl></section>";
 }
 
 function showPanel(id) {
@@ -455,7 +481,8 @@ function showPanel(id) {
       "<dt>node</dt><dd>" + esc(d.node || "(unscheduled)") + "</dd>" +
       "<dt>phase</dt><dd>" + esc(d.phase) + "</dd>" +
       "<dt>status</dt><dd>" + esc(STATUS[st].label) + "</dd>" +
-      "<dt>ready</dt><dd>" + d.readyContainers + "/" + d.totalContainers + "</dd>" +
+      "<dt>pod ready</dt><dd>" + esc(d.readyCondition || "Unknown") + "</dd>" +
+      "<dt>containers</dt><dd>" + d.readyContainers + "/" + d.totalContainers + " ready</dd>" +
       "<dt>restarts</dt><dd>" + d.restarts + "</dd>" +
       "<dt>age</dt><dd>" + age(d.createdAt) + "</dd>" +
       "<dt>owner</dt><dd>" + esc(d.owner || "—") + "</dd>" +
@@ -463,11 +490,12 @@ function showPanel(id) {
       "</dl>";
     if (d.stale) {
       html += '<div class="note">The node is missing or not ready. ' +
-        "Phase is the kubelet’s last report and may not reflect reality.</div>";
+        "Pod and container details reflect the last report.</div>";
     }
     if (d.terminating) {
       html += '<div class="note">Deletion requested — waiting for the kubelet to carry it out.</div>';
     }
+    html += (d.containers || []).map(containerDetails).join("");
   } else {
     const podCount = Object.values(byId)
       .filter(e => e.kind === "pod" && e.data.node === d.name).length;
@@ -549,7 +577,7 @@ async function poll() {
       if (!staleLogged) { logEvent("Failed", "watch stream degraded — cache may be stale"); staleLogged = true; }
     } else {
       banner.style.display = "none";
-      if (staleLogged) { logEvent("Running", "watch stream recovered"); staleLogged = false; }
+      if (staleLogged) { logEvent("Ready", "watch stream recovered"); staleLogged = false; }
     }
     errorLogged = false;
   } catch (err) {
