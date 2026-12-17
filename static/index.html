@@ -152,7 +152,7 @@ const STATUS = {
   Terminating: { color: C("--status-serious"),  label: "Terminating" },
   Failed:      { color: C("--status-critical"), label: "Failed" },
   Succeeded:   { color: C("--ink-muted"),       label: "Succeeded" },
-  Stale:       { color: C("--ink-muted"),       label: "Stale (node not reporting)", dashed: true },
+  Stale:       { color: C("--ink-muted"),       label: "Stale", dashed: true },
 };
 
 // Status precedence: an untrustworthy report beats the report itself.
@@ -192,6 +192,7 @@ let lastFetched = null;
 let lastSnap = null;
 let view = { mode: "cluster", node: null }; // or { mode: "node", node: "<name>" }
 let viewChanged = true;
+let panelId = null;
 let errorLogged = false;
 let staleLogged = false;
 
@@ -231,23 +232,39 @@ function vertexForPod(p, pos, big) {
   };
 }
 
+// The map and tree share the same inventory, including pods whose node
+// has disappeared from the independent node cache.
+function groupPods(snap) {
+  const groups = new Map(snap.nodes.map(node => [node.name, {
+    id: "node:" + node.name, label: node.name, node, pods: [],
+  }]));
+  for (const pod of snap.pods) {
+    if (!groups.has(pod.node)) {
+      groups.set(pod.node, {
+        id: "group:" + pod.node,
+        label: pod.node ? "Missing node: " + pod.node : "Unscheduled",
+        pods: [],
+      });
+    }
+    groups.get(pod.node).pods.push(pod);
+  }
+  return groups;
+}
+
 // Cluster view: node boxes on a fixed grid, each node's pods in a small grid
 // beneath it. Node submap: one node, its pods writ large. Positions are pure
 // functions of sorted order — the same cluster always draws the same map.
-function layout(snap) {
+function layout(groups) {
   const vertices = [], edges = [];
   byId = {};
-  const anchors = [...snap.nodes.map(n => ({ kind: "node", data: n }))];
-  if (snap.pods.some(p => !p.node)) {
-    anchors.push({ kind: "pseudo", data: { name: "", label: "unscheduled" } });
+  if (view.mode === "node" && !groups.get(view.node)?.node) {
+    view = { mode: "cluster", node: null };
+    viewChanged = true;
   }
-
   if (view.mode === "node") {
-    const n = snap.nodes.find(x => x.name === view.node);
-    if (!n) { view = { mode: "cluster", node: null }; return layout(snap); }
+    const { node: n, pods } = groups.get(view.node);
     vertices.push(vertexForNode(n, { x: 0, y: -190 }, true));
     byId["node:" + n.name] = { kind: "node", data: n };
-    const pods = snap.pods.filter(p => p.node === n.name);
     pods.forEach((p, i) => {
       const col = i % 4, row = Math.floor(i / 4);
       const v = vertexForPod(p, { x: (col - 1.5) * 190, y: row * 95 + 20 }, true);
@@ -258,27 +275,23 @@ function layout(snap) {
     return { vertices, edges };
   }
 
-  anchors.forEach((a, i) => {
+  [...groups.values()].forEach(({ id: anchorId, label, node, pods }, i) => {
     const acol = i % 4, arow = Math.floor(i / 4);
     const ax = acol * 360, ay = arow * 460;
-    let anchorId;
-    if (a.kind === "node") {
-      const v = vertexForNode(a.data, { x: ax, y: ay });
-      anchorId = v.id;
-      byId[v.id] = { kind: "node", data: a.data };
+    if (node) {
+      const v = vertexForNode(node, { x: ax, y: ay });
+      byId[v.id] = { kind: "node", data: node };
       vertices.push(v);
     } else {
-      anchorId = "node:";
       vertices.push({
-        id: anchorId, label: "unscheduled", shape: "box", margin: 10,
+        id: anchorId, label, shape: "box", margin: 10,
         x: ax, y: ay,
         font: { color: C("--ink-muted"), size: 12 },
         color: { background: C("--surface"), border: C("--ink-muted") },
         shapeProperties: { borderDashes: [4, 4] },
       });
-      byId[anchorId] = { kind: "node", data: { name: "(unscheduled)", ready: null, roles: [] } };
+      byId[anchorId] = { kind: "group", data: { label, count: pods.length } };
     }
-    const pods = snap.pods.filter(p => "node:" + p.node === anchorId);
     pods.forEach((p, j) => {
       const col = j % 3, row = Math.floor(j / 3);
       const v = vertexForPod(p, { x: ax + (col - 1) * 112, y: ay + 120 + row * 64 });
@@ -293,7 +306,8 @@ function layout(snap) {
 /* ---------- render ---------- */
 
 function render(snap) {
-  const { vertices, edges } = layout(snap);
+  const groups = groupPods(snap);
+  const { vertices, edges } = layout(groups);
 
   const keep = new Set(vertices.map(v => v.id));
   nodesDS.remove(nodesDS.getIds().filter(id => !keep.has(id)));
@@ -322,19 +336,21 @@ function render(snap) {
     })
     .join("");
 
-  renderTree(snap);
+  renderTree(snap, groups);
   renderCrumb();
+  if (panelId) showPanel(panelId);
 }
 
-function renderTree(snap) {
+function renderTree(snap, groups) {
   const tree = document.getElementById("tree");
   let html = '<div class="troot">context: ' + esc(snap.context) + "</div>";
-  for (const n of snap.nodes) {
-    const pods = snap.pods.filter(p => p.node === n.name);
-    const dot = '<span class="dot" style="background:' +
-      (n.ready ? C("--status-good") : C("--status-critical")) + '"></span>';
-    html += '<div class="titem tnode" data-id="node:' + esc(n.name) + '">' + dot +
-      esc(n.name) + ' <span class="count">(' + pods.length + ")</span></div>";
+  for (const { id, label, node, pods } of groups.values()) {
+    const dot = node
+      ? '<span class="dot" style="background:' +
+        (node.ready ? C("--status-good") : C("--status-critical")) + '"></span>'
+      : '<span class="dot stale"></span>';
+    html += '<div class="titem tnode" data-id="' + esc(id) + '">' + dot +
+      esc(label) + ' <span class="count">(' + pods.length + ")</span></div>";
     for (const p of pods) {
       const st = STATUS[podStatus(p)];
       const pdot = st.dashed
@@ -342,14 +358,6 @@ function renderTree(snap) {
         : '<span class="dot" style="background:' + st.color + '"></span>';
       html += '<div class="titem tpod" data-id="pod:' + esc(p.namespace) + "/" + esc(p.name) + '">' +
         pdot + esc(p.name) + "</div>";
-    }
-  }
-  const unsched = snap.pods.filter(p => !p.node);
-  if (unsched.length) {
-    html += '<div class="titem tnode" data-id="node:"><span class="dot stale"></span>unscheduled <span class="count">(' + unsched.length + ")</span></div>";
-    for (const p of unsched) {
-      html += '<div class="titem tpod" data-id="pod:' + esc(p.namespace) + "/" + esc(p.name) + '">' +
-        '<span class="dot" style="background:' + STATUS[podStatus(p)].color + '"></span>' + esc(p.name) + "</div>";
     }
   }
   tree.innerHTML = html;
@@ -369,7 +377,7 @@ function renderCrumb() {
 function setView(v) {
   view = v;
   viewChanged = true;
-  document.getElementById("panel").classList.remove("open");
+  closePanel();
   if (lastSnap) render(lastSnap);
 }
 
@@ -424,13 +432,21 @@ function diffIntoTicker(prev, next) {
 
 /* ---------- detail panel ---------- */
 
+function closePanel() {
+  panelId = null;
+  document.getElementById("panel").classList.remove("open");
+}
+
 function showPanel(id) {
   const panel = document.getElementById("panel");
   const entry = byId[id];
-  if (!entry) { panel.classList.remove("open"); return; }
+  if (!entry) return closePanel();
+  panelId = id;
   const d = entry.data;
   let html = "";
-  if (entry.kind === "pod") {
+  if (entry.kind === "group") {
+    html = "<h2>" + esc(d.label) + "</h2><p>Pods: " + d.count + "</p>";
+  } else if (entry.kind === "pod") {
     const st = podStatus(d);
     html =
       "<h2>" + esc(d.name) + "</h2>" +
@@ -446,7 +462,7 @@ function showPanel(id) {
       "<dt>images</dt><dd>" + (d.images || []).map(esc).join("<br>") + "</dd>" +
       "</dl>";
     if (d.stale) {
-      html += '<div class="note">This pod’s node has stopped reporting. ' +
+      html += '<div class="note">The node is missing or not ready. ' +
         "Phase is the kubelet’s last report and may not reflect reality.</div>";
     }
     if (d.terminating) {
@@ -473,18 +489,18 @@ function showPanel(id) {
       html += '<div class="note">Node reports pressure: ' + d.pressures.map(esc).join(", ") + "</div>";
     }
   }
-  panel.innerHTML = html + "<button onclick=\"document.getElementById('panel').classList.remove('open')\">close</button>";
+  panel.innerHTML = html + "<button onclick=\"closePanel()\">close</button>";
   panel.classList.add("open");
 }
 
 /* ---------- interaction wiring ---------- */
 
 network.on("selectNode", params => showPanel(params.nodes[0]));
-network.on("deselectNode", () => document.getElementById("panel").classList.remove("open"));
+network.on("deselectNode", closePanel);
 
 network.on("doubleClick", params => {
   const id = params.nodes[0];
-  if (view.mode === "cluster" && id && id.startsWith("node:") && id !== "node:") {
+  if (view.mode === "cluster" && id && id.startsWith("node:")) {
     setView({ mode: "node", node: id.slice(5) });
   } else if (view.mode === "node" && !id) {
     setView({ mode: "cluster", node: null });
@@ -514,15 +530,16 @@ async function poll() {
     const res = await fetch("/api/topology");
     if (!res.ok) throw new Error(await res.text());
     const snap = await res.json();
-    const hash = JSON.stringify([snap.nodes, snap.pods]);
+    const hash = JSON.stringify([snap.context, snap.nodes, snap.pods]);
     if (hash !== lastHash) {
-      lastHash = hash;
-      diffIntoTicker(lastSnap, snap);
-      lastSnap = snap;
+      // A partial render invalidates the previous display even if the
+      // next snapshot happens to revert to the previous cluster state.
+      lastHash = "";
       render(snap);
-    } else {
-      lastSnap = snap;
+      diffIntoTicker(lastSnap, snap);
+      lastHash = hash;
     }
+    lastSnap = snap;
     lastFetched = new Date(snap.fetchedAt);
     const banner = document.getElementById("banner");
     if (snap.staleSince) {
@@ -537,7 +554,7 @@ async function poll() {
     errorLogged = false;
   } catch (err) {
     const banner = document.getElementById("banner");
-    banner.textContent = "cluster unreachable: " + err.message + " — retrying; map may be out of date";
+    banner.textContent = "map refresh failed: " + err.message + " — retrying; map may be out of date";
     banner.style.display = "block";
     if (!errorLogged) {
       logEvent("Failed", "poll failed: " + err.message);

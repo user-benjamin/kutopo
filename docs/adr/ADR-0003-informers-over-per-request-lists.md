@@ -1,7 +1,7 @@
 # ADR-0003: client-go informers over per-request Lists
 
 **Date:** 2026-07-16
-**Status:** Accepted
+**Status:** Accepted, amended 2026-12-16 (watch recovery)
 **Deciders:** Benjamin Glover
 
 ## Context
@@ -87,9 +87,26 @@ banner the moment degradation is detected.
   cache itself is milliseconds behind the cluster. SSE (V2) removes the first
   gap; nothing removes the second, and nothing should.
 
-**Risks:**
-- Watch-health inference lags by up to 30s → revisit if client-go exposes a
-  first-class stream-health signal.
+## Amendment — watch recovery (2026-12-16)
+
+The original 30-second rule is superseded. Client-go retries some failures
+internally, including refused connections. Retry intervals can exceed 30
+seconds. Silence from the reflector's error handler cannot prove recovery.
+
+Construct one shared index informer per resource with an instrumented
+`ListWatch` in place of the generated factory. Client-go still owns retries,
+resource versions and relists. Reads from the browser incur zero Kubernetes
+API calls, though the watches themselves can renew even on an idle cluster.
+
+Track node and pod streams independently. A failed request, stream error or
+closure starts a single `staleSince` interval. Keep its original timestamp
+until both watches are connected again. A resumed watch may legitimately
+be idle. For a streaming initial list, wait for the end-of-initial-events
+bookmark before clearing that stream's warning.
+
+This signal describes observed connectivity. A silent stall can remain
+undetected until the transport reports it. A successful reconnect also
+doesn't guarantee every queued update has reached the lister yet.
 
 ## References
 

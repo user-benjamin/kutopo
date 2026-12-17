@@ -48,7 +48,13 @@ type Snapshot struct {
 // It performs no I/O, which is what makes the truthfulness rules below
 // testable without a cluster.
 func assembleSnapshot(kubeContext string, nodes []*corev1.Node, pods []*corev1.Pod, staleSince *time.Time) *Snapshot {
-	snap := &Snapshot{Context: kubeContext, FetchedAt: time.Now(), StaleSince: staleSince}
+	snap := &Snapshot{
+		Context:    kubeContext,
+		FetchedAt:  time.Now(),
+		StaleSince: staleSince,
+		Nodes:      make([]NodeInfo, 0, len(nodes)),
+		Pods:       make([]PodInfo, 0, len(pods)),
+	}
 
 	nodeReady := make(map[string]bool, len(nodes))
 	for _, n := range nodes {
@@ -85,7 +91,6 @@ func assembleSnapshot(kubeContext string, nodes []*corev1.Node, pods []*corev1.P
 	}
 
 	for _, p := range pods {
-		ready, onKnownNode := nodeReady[p.Spec.NodeName]
 		var restarts int32
 		readyContainers := 0
 		for _, cs := range p.Status.ContainerStatuses {
@@ -114,11 +119,9 @@ func assembleSnapshot(kubeContext string, nodes []*corev1.Node, pods []*corev1.P
 			Owner:           owner,
 			Images:          images,
 			CreatedAt:       p.CreationTimestamp.Time,
-			// Phase is the kubelet's last report. If the pod's node has stopped
-			// reporting (NotReady), that phase is frozen and cannot be trusted —
-			// render it as unknown rather than repeating a possibly dead pod's
-			// last words (ADR-0002).
-			Stale: onKnownNode && !ready,
+			// A missing node is as uncertain as a NotReady node. A pod
+			// awaiting scheduling has no node report to distrust.
+			Stale: p.Spec.NodeName != "" && !nodeReady[p.Spec.NodeName],
 		})
 	}
 

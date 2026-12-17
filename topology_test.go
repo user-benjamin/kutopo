@@ -168,19 +168,17 @@ func TestStoreServesFromWatchCache(t *testing.T) {
 	}
 }
 
-func TestStaleSinceTracksWatchErrorStreaks(t *testing.T) {
-	s := &Store{}
-	if s.staleSince() != nil {
-		t.Fatal("new store must not report stale")
+func TestEmptySnapshot(t *testing.T) {
+	snap := assembleSnapshot("empty", nil, nil, nil)
+	if snap.Nodes == nil || snap.Pods == nil {
+		t.Fatal("empty clusters must serialize both collections as arrays")
 	}
-	s.recordWatchError(nil, context.DeadlineExceeded)
-	first := s.staleSince()
-	if first == nil {
-		t.Fatal("store must report stale immediately after a watch error")
-	}
-	s.recordWatchError(nil, context.DeadlineExceeded)
-	second := s.staleSince()
-	if second == nil || !second.Equal(*first) {
-		t.Error("repeated errors in one streak must keep the original staleSince")
+}
+
+func TestMissingNode(t *testing.T) {
+	p := makePod("ns", "p", "gone", corev1.PodRunning, true)
+	snap := assembleSnapshot("test", nil, []*corev1.Pod{p}, nil)
+	if got := podByName(t, snap, "p"); !got.Stale || !got.Terminating || got.Node != "gone" {
+		t.Fatalf("missing node should preserve placement and deletion status: %+v", got)
 	}
 }

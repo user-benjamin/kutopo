@@ -97,6 +97,14 @@ including its gaps, not to build an independent monitoring system.
 - Future resource types (e.g., DaemonSet-managed static pods) may need refined
   join rules — revisit when the resource surface grows.
 
+## Amendment — missing nodes (2026-12-16)
+
+The node and pod caches advance independently. When an assigned node is
+absent, keep the pod under a missing-node group and treat its phase as
+stale until the node returns ready or the pod disappears. An empty
+`spec.nodeName` still means the pod is awaiting placement. This preserves
+the distinction between an unknown node report and an unscheduled pod.
+
 ## References
 
 - Incident diagnosis session, 2026-07-14 (kind IP-reshuffle → kubelet lockout)
