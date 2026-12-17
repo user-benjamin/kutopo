@@ -4,8 +4,13 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    # client-go bumps interact with the supported version-skew policy —
-    # review these against the README's stated Kubernetes version range.
+    # Review these together because mixed Kubernetes minor versions can break the build.
+    groups:
+      kubernetes:
+        patterns:
+          - "k8s.io/api"
+          - "k8s.io/apimachinery"
+          - "k8s.io/client-go"
     labels: [dependencies]
   - package-ecosystem: github-actions
     directory: /
