@@ -27,6 +27,24 @@ Then open <http://127.0.0.1:8090>. The map refreshes every 10 seconds. The
 server binds localhost only — your kubeconfig's RBAC is the entire auth model,
 exactly as with kubectl.
 
+## Navigating the map
+
+Use the arrows in the sidebar to expand or collapse a node. Double-click a
+node on the map to see its pods in isolation. Click **cluster** to return.
+Zoom in to reveal pod labels and use **Fit map** to bring the whole view
+back on screen. Pods keep their slots within a group across refreshes.
+
+If the first nonempty snapshot has more than 16 groups or 200 pods, the
+map starts collapsed. Each summary shows the ready count and highlights
+the highest-priority remaining pod state. Completed jobs appear in the
+counts and leave a healthy node's border green. Hover for the full breakdown.
+**Expand all** and **Collapse all** apply to the whole cluster.
+
+We tested the layout in Chrome with synthetic snapshots of 3 nodes and
+30 pods, 25 nodes and 500 pods, and 100 nodes and 5,000 pods. At the
+largest size, use summaries and drill down to read individual pod names.
+These sizes describe browser tests only. Live cluster capacity is unverified.
+
 ## The map doesn't lie to you
 
 A pod can be Running while its readiness probe fails or a container keeps

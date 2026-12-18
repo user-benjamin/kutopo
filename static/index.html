@@ -67,14 +67,21 @@
   }
   #tree .titem:hover { background: var(--surface-raised); }
   #tree .titem.sel { background: var(--surface-raised); color: var(--ink); }
-  #tree .tnode { font-weight: 600; color: var(--ink); margin-top: 6px; }
-  #tree .tpod { padding-left: 30px; }
+  #tree .tnode { font-weight: 600; color: var(--ink); margin-top: 6px; padding-left: 4px; }
+  #tree .toggle {
+    flex: none; width: 20px; height: 22px; padding: 0; border: 0;
+    font-size: 14px; color: var(--ink-2); background: transparent; cursor: pointer;
+  }
+  #tree .toggle:hover { color: var(--ink); background: var(--baseline); }
+  #tree .name { display: flex; min-width: 0; }
+  #tree .name > span { overflow: hidden; text-overflow: ellipsis; }
+  #tree .tpod { padding-left: 44px; }
   #tree .tpod .dot { width: 8px; height: 8px; }
   #tree .count { color: var(--ink-muted); font-weight: 400; }
 
   /* map area */
   #graphwrap { flex: 1; position: relative; min-width: 0; }
-  #graph { position: absolute; inset: 0; }
+  #graph { position: absolute; inset: 44px 0 0; }
   #crumb {
     position: absolute; top: 10px; left: 12px; z-index: 5;
     font-size: 12px; color: var(--ink-2);
@@ -85,6 +92,19 @@
   #crumb a:hover { color: var(--ink); text-decoration: underline; }
   #crumb .here { color: var(--ink); font-weight: 600; }
   #crumb .hint { color: var(--ink-muted); margin-left: 8px; }
+
+  #map-actions {
+    position: absolute; top: 10px; right: 12px; z-index: 5;
+    display: flex; gap: 6px;
+  }
+  #map-actions button {
+    font: inherit; font-size: 12px; padding: 4px 10px; cursor: pointer;
+    background: var(--surface); color: var(--ink-2);
+    border: 1px solid var(--baseline); border-radius: 6px;
+  }
+  #map-actions button:hover { color: var(--ink); background: var(--surface-raised); }
+  #crumb { max-width: calc(100% - 222px); overflow-wrap: anywhere; }
+  @media (max-width: 1060px) { #crumb .hint { display: none; } }
 
   /* detail panel */
   #panel {
@@ -137,6 +157,10 @@
   <aside id="tree"></aside>
   <div id="graphwrap">
     <div id="crumb"></div>
+    <div id="map-actions">
+      <button id="fold-all" hidden></button>
+      <button id="fit">Fit map</button>
+    </div>
     <div id="graph"></div>
   </div>
   <aside id="panel"></aside>
@@ -167,7 +191,12 @@ function podStatus(p) {
   return Object.hasOwn(STATUS, p.health) ? p.health : "Unknown";
 }
 
-const truncate = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+// Keep the suffix that distinguishes replicas with a shared prefix.
+function truncate(s, n) {
+  if (s.length <= n) return s;
+  const tail = Math.min(6, Math.floor(n / 2));
+  return s.slice(0, n - tail - 1) + "…" + s.slice(-tail);
+}
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 function age(iso) {
@@ -187,11 +216,13 @@ const network = new vis.Network(
     physics: false,                       // SNMPc rule: the map is a place — nothing moves on its own
     interaction: { hover: true, dragNodes: false },
     nodes: { borderWidth: 2, fixed: { x: true, y: true } },
-    edges: { color: { color: C("--baseline") }, width: 1, selectionWidth: 0 },
+    edges: { smooth: false, color: { color: C("--baseline") }, width: 1, selectionWidth: 0 },
   }
 );
 
 let byId = {};
+let groups = new Map();
+let collapseByDefault = false;
 let lastHash = "";
 let lastFetched = null;
 let lastSnap = null;
@@ -203,32 +234,53 @@ let staleLogged = false;
 
 /* ---------- deterministic layout ---------- */
 
-function vertexForNode(n, pos, big) {
-  const notReady = !n.ready;
-  const roles = n.roles && n.roles.length ? n.roles.join(",") : "worker";
+// The first non-ready state in this list gets the summary line. The
+// tooltip retains the complete breakdown, including completed jobs.
+const priority = ["Failed", "CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull",
+                  "Stale", "Unknown", "NotReady", "Pending", "Terminating", "Succeeded", "Ready"];
+
+function anchorVertex(group, x, y, big) {
+  const { id, name, node, label, pods, collapsed, counts } = group;
+  const summary = collapsed && !big;
+  const limit = summary ? 19 : 38;
+  const lines = !node && name ? ["Missing node", truncate(name, limit)] : [truncate(label, limit)];
+  let border = node ? C("--status-good") : C("--ink-muted");
+  if (summary) {
+    lines.push((counts.Ready || 0) + "/" + pods.length + " ready");
+    const status = priority.find(key => counts[key]);
+    if (status && status !== "Ready") {
+      lines.push(counts[status] + " " + STATUS[status].label);
+      if (status !== "Succeeded") border = STATUS[status].color;
+    }
+  } else if (node) {
+    lines.push(truncate((node.roles || []).join(",") || "worker", limit));
+  }
+  if (node && !node.ready) {
+    lines.push("NOT READY");
+    border = C("--status-critical");
+  }
+  const background = C(node ? "--surface-raised" : "--surface");
   return {
-    id: "node:" + n.name,
-    label: n.name + "\n" + roles + (notReady ? "  ·  NOT READY" : ""),
+    id, x, y, label: lines.join("\n"),
+    title: [esc(label), ...priority.filter(key => counts[key]).map(key => counts[key] + " " + STATUS[key].label)].join("<br>"),
     shape: "box", margin: big ? 14 : 10,
-    x: pos.x, y: pos.y,
-    font: { color: C("--ink"), size: big ? 14 : 12, multi: false },
-    color: {
-      background: C("--surface-raised"),
-      border: notReady ? C("--status-critical") : C("--status-good"),
-      highlight: { background: C("--surface-raised"), border: C("--ink-2") },
-    },
+    font: { color: C("--ink"), face: "monospace", size: summary ? 17 : big ? 14 : 12, multi: false },
+    color: { background, border, highlight: { background, border: C("--ink-2") } },
+    shapeProperties: { borderDashes: node ? false : [4, 4] },
   };
 }
 
 function vertexForPod(p, pos, big) {
   const st = STATUS[podStatus(p)];
+  const suffix = p.restarts > 0 ? "  ↺" + p.restarts : "";
   return {
-    id: "pod:" + p.namespace + "/" + p.name,
-    title: st.label,
-    label: truncate(p.name, big ? 40 : 22) + (p.restarts > 0 ? "  ↺" + p.restarts : ""),
+    id: podId(p),
+    title: esc(p.namespace + "/" + p.name) + "<br>" + st.label,
+    label: truncate(p.name, (big ? 26 : 20) - suffix.length) + suffix,
     shape: "dot", size: big ? 11 : 8,
     x: pos.x, y: pos.y,
-    font: { color: C("--ink-2"), size: big ? 12 : 10 },
+    font: { color: C("--ink-2"), face: "monospace", size: big ? 12 : 10 },
+    scaling: { label: { drawThreshold: 7 } },
     color: {
       background: st.dashed ? C("--surface") : st.color,
       border: st.color,
@@ -238,82 +290,109 @@ function vertexForPod(p, pos, big) {
   };
 }
 
-// The map and tree share the same inventory, including pods whose node
-// has disappeared from the independent node cache.
-function groupPods(snap) {
-  const groups = new Map(snap.nodes.map(node => [node.name, {
-    id: "node:" + node.name, label: node.name, node, pods: [],
-  }]));
-  for (const pod of snap.pods) {
-    if (!groups.has(pod.node)) {
-      groups.set(pod.node, {
-        id: "group:" + pod.node,
-        label: pod.node ? "Missing node: " + pod.node : "Unscheduled",
-        pods: [],
-      });
-    }
-    groups.get(pod.node).pods.push(pod);
+const podId = p => "pod:" + p.namespace + "/" + p.name;
+
+// A stable slot survives insertions, deletions and health changes. Reuse
+// vacated slots first. No state is retained for departed pods or groups.
+function updateGroups(snap) {
+  const previous = groups;
+  const next = new Map();
+  function add(name, node) {
+    const id = node ? "node:" + name : "group:" + name;
+    const label = node ? name : name ? "Missing node: " + name : "Unscheduled";
+    next.set(name, { id, name, label, node, pods: [], counts: {}, slots: new Map() });
   }
-  return groups;
+  for (const n of snap.nodes) add(n.name, n);
+  for (const p of snap.pods) {
+    if (!next.has(p.node)) add(p.node);
+    const group = next.get(p.node);
+    group.pods.push(p);
+    const status = podStatus(p);
+    group.counts[status] = (group.counts[status] || 0) + 1;
+  }
+
+  const reset = lastSnap?.context !== snap.context || !previous.size;
+  if (reset) {
+    // Pick a starting view once. Polls crossing the threshold must not
+    // override an operator's choices or change the zoom.
+    collapseByDefault = next.size > 16 || snap.pods.length > 200;
+    viewChanged = true;
+  }
+  for (const [name, group] of next) {
+    const old = reset ? null : previous.get(name);
+    group.collapsed = old?.collapsed ?? collapseByDefault;
+    const used = new Set();
+    for (const p of group.pods) {
+      const id = podId(p);
+      const slot = old?.slots.get(id);
+      if (slot !== undefined) {
+        group.slots.set(id, slot);
+        used.add(slot);
+      }
+    }
+    let free = 0;
+    for (const p of group.pods) {
+      const id = podId(p);
+      if (group.slots.has(id)) continue;
+      while (used.has(free)) free++;
+      group.slots.set(id, free++);
+    }
+  }
+  groups = next;
 }
 
-// Cluster view: node boxes on a fixed grid, each node's pods in a small grid
-// beneath it. Node submap: one node, its pods writ large. Positions are pure
-// functions of sorted order — the same cluster always draws the same map.
-function layout(groups) {
+function layout() {
   const vertices = [], edges = [];
   byId = {};
   if (view.mode === "node" && !groups.get(view.node)?.node) {
     view = { mode: "cluster", node: null };
     viewChanged = true;
   }
-  if (view.mode === "node") {
-    const { node: n, pods } = groups.get(view.node);
-    vertices.push(vertexForNode(n, { x: 0, y: -190 }, true));
-    byId["node:" + n.name] = { kind: "node", data: n };
-    pods.forEach((p, i) => {
-      const col = i % 4, row = Math.floor(i / 4);
-      const v = vertexForPod(p, { x: (col - 1.5) * 190, y: row * 95 + 20 }, true);
-      byId[v.id] = { kind: "pod", data: p };
-      vertices.push(v);
-      edges.push({ id: "e:" + v.id, from: "node:" + n.name, to: v.id });
-    });
-    return { vertices, edges };
-  }
+  const big = view.mode === "node";
+  const visible = big ? [groups.get(view.node)] : [...groups.values()];
+  const compact = !big && visible.every(g => g.collapsed);
+  // Summary boxes need half the width of the three-column pod grids.
+  const columns = Math.max(4, Math.ceil(Math.sqrt(visible.length * (compact ? 0.85 : 1.3))));
+  const across = big ? 6 : 3;
+  let y = 0, nextY = 0;
+  visible.forEach((group, i) => {
+    const { id, label, node, pods, slots } = group;
+    if (i % columns === 0) y = nextY;
+    const x = (i % columns) * (compact ? 230 : 460);
+    vertices.push(anchorVertex(group, x, y, big));
+    byId[id] = { kind: node ? "node" : "group", data: node || { label }, count: pods.length };
+    nextY = Math.max(nextY, y + 110);
+    if (!big && group.collapsed) return;
 
-  [...groups.values()].forEach(({ id: anchorId, label, node, pods }, i) => {
-    const acol = i % 4, arow = Math.floor(i / 4);
-    const ax = acol * 360, ay = arow * 460;
-    if (node) {
-      const v = vertexForNode(node, { x: ax, y: ay });
-      byId[v.id] = { kind: "node", data: node };
-      vertices.push(v);
-    } else {
-      vertices.push({
-        id: anchorId, label, shape: "box", margin: 10,
-        x: ax, y: ay,
-        font: { color: C("--ink-muted"), size: 12 },
-        color: { background: C("--surface"), border: C("--ink-muted") },
-        shapeProperties: { borderDashes: [4, 4] },
-      });
-      byId[anchorId] = { kind: "group", data: { label, count: pods.length } };
-    }
-    pods.forEach((p, j) => {
-      const col = j % 3, row = Math.floor(j / 3);
-      const v = vertexForPod(p, { x: ax + (col - 1) * 112, y: ay + 120 + row * 64 });
+    for (const p of pods) {
+      const slot = slots.get(podId(p));
+      const pos = {
+        x: x + (slot % across - (across - 1) / 2) * (big ? 204 : 144),
+        y: y + (big ? 104 : 96) + Math.floor(slot / across) * (big ? 74 : 64),
+      };
+      const v = vertexForPod(p, pos, big);
       byId[v.id] = { kind: "pod", data: p };
       vertices.push(v);
-      edges.push({ id: "e:" + v.id, from: anchorId, to: v.id });
-    });
+      edges.push({ id: "e:" + v.id, from: id, to: v.id });
+      // Reserve room for the last dot, its label and the next row's box.
+      nextY = Math.max(nextY, pos.y + 100);
+    }
   });
   return { vertices, edges };
 }
 
 /* ---------- render ---------- */
 
-function render(snap) {
-  const groups = groupPods(snap);
-  const { vertices, edges } = layout(groups);
+function fitMap(group) {
+  // Measure the canvas after the legend, sidebar and detail panel have updated.
+  network.setSize("100%", "100%");
+  network.redraw();
+  const nodes = group ? [group.id, ...group.pods.map(podId)] : nodesDS.getIds();
+  if (nodes.length) network.fit({ nodes, animation: false });
+}
+
+function render(snap, focusGroup) {
+  const { vertices, edges } = layout();
 
   const keep = new Set(vertices.map(v => v.id));
   nodesDS.remove(nodesDS.getIds().filter(id => !keep.has(id)));
@@ -321,11 +400,6 @@ function render(snap) {
   const keepE = new Set(edges.map(e => e.id));
   edgesDS.remove(edgesDS.getIds().filter(id => !keepE.has(id)));
   edgesDS.update(edges);
-
-  if (viewChanged) {
-    network.fit({ animation: false });
-    viewChanged = false;
-  }
 
   document.getElementById("ctx").textContent = "context: " + snap.context;
   document.getElementById("counts").textContent =
@@ -346,28 +420,45 @@ function render(snap) {
     })
     .join("");
 
+  const fold = document.getElementById("fold-all");
+  fold.hidden = view.mode !== "cluster" || !groups.size;
+  fold.textContent = [...groups.values()].every(g => g.collapsed) ? "Expand all" : "Collapse all";
   renderTree(snap, groups);
   renderCrumb();
   if (panelId) showPanel(panelId);
+  if (viewChanged) {
+    fitMap(focusGroup);
+    viewChanged = false;
+  }
+}
+
+// Let only the prefix shrink so the replica suffix stays visible at any width.
+function treeName(name) {
+  return '<span class="name"><span>' + esc(name.slice(0, -6)) + "</span>" + esc(name.slice(-6)) + "</span>";
 }
 
 function renderTree(snap, groups) {
   const tree = document.getElementById("tree");
   let html = '<div class="troot">context: ' + esc(snap.context) + "</div>";
-  for (const { id, label, node, pods } of groups.values()) {
+  for (const [name, { id, label, node, pods, collapsed }] of groups) {
+    const expanded = !collapsed || (view.mode === "node" && view.node === name);
     const dot = node
       ? '<span class="dot" style="background:' +
         (node.ready ? C("--status-good") : C("--status-critical")) + '"></span>'
       : '<span class="dot stale"></span>';
-    html += '<div class="titem tnode" data-id="' + esc(id) + '">' + dot +
-      esc(label) + ' <span class="count">(' + pods.length + ")</span></div>";
+    html += '<div class="titem tnode" data-id="' + esc(id) + '" title="' + esc(label) + '">' +
+      '<button class="toggle" aria-expanded="' + expanded + '" aria-label="' +
+      (expanded ? "Collapse " : "Expand ") + esc(label) + '">' + (expanded ? "▾" : "▸") + '</button>' +
+      dot + treeName(label) +
+      '<span class="count">(' + pods.length + ")</span></div>";
+    if (!expanded) continue;
     for (const p of pods) {
       const st = STATUS[podStatus(p)];
       const pdot = st.dashed
         ? '<span class="dot stale"></span>'
         : '<span class="dot" style="background:' + st.color + '"></span>';
-      html += '<div class="titem tpod" title="' + st.label + '" data-id="pod:' + esc(p.namespace) + "/" + esc(p.name) + '">' +
-        pdot + esc(p.name) + "</div>";
+      html += '<div class="titem tpod" title="' + esc(p.namespace + "/" + p.name) + ' · ' + st.label +
+        '" data-id="' + esc(podId(p)) + '">' + pdot + treeName(p.name) + "</div>";
     }
   }
   tree.innerHTML = html;
@@ -471,7 +562,7 @@ function showPanel(id) {
   const d = entry.data;
   let html = "";
   if (entry.kind === "group") {
-    html = "<h2>" + esc(d.label) + "</h2><p>Pods: " + d.count + "</p>";
+    html = "<h2>" + esc(d.label) + "</h2><p>Pods: " + entry.count + "</p>";
   } else if (entry.kind === "pod") {
     const st = podStatus(d);
     html =
@@ -497,14 +588,12 @@ function showPanel(id) {
     }
     html += (d.containers || []).map(containerDetails).join("");
   } else {
-    const podCount = Object.values(byId)
-      .filter(e => e.kind === "pod" && e.data.node === d.name).length;
     html =
       "<h2>" + esc(d.name) + "</h2>" +
       '<dl class="kv">' +
       "<dt>ready</dt><dd>" + (d.ready === null ? "—" : d.ready ? "yes" : "NO") + "</dd>" +
       "<dt>roles</dt><dd>" + esc((d.roles || []).join(", ") || "worker") + "</dd>" +
-      "<dt>pods</dt><dd>" + podCount + "</dd>";
+      "<dt>pods</dt><dd>" + entry.count + "</dd>";
     if (d.version) {
       html +=
         "<dt>kubelet</dt><dd>" + esc(d.version) + "</dd>" +
@@ -523,6 +612,16 @@ function showPanel(id) {
 
 /* ---------- interaction wiring ---------- */
 
+document.getElementById("fit").onclick = () => fitMap();
+window.addEventListener("resize", () => fitMap());
+
+document.getElementById("fold-all").onclick = () => {
+  collapseByDefault = [...groups.values()].some(g => !g.collapsed);
+  for (const g of groups.values()) g.collapsed = collapseByDefault;
+  viewChanged = true;
+  render(lastSnap);
+};
+
 network.on("selectNode", params => showPanel(params.nodes[0]));
 network.on("deselectNode", closePanel);
 
@@ -539,6 +638,15 @@ document.getElementById("tree").addEventListener("click", e => {
   const item = e.target.closest(".titem");
   if (!item) return;
   const id = item.dataset.id;
+  if (e.target.closest(".toggle")) {
+    const name = id.slice(id.indexOf(":") + 1);
+    const group = groups.get(name);
+    group.collapsed = (view.mode === "node" && name === view.node) || !group.collapsed;
+    view = { mode: "cluster", node: null };
+    viewChanged = true;
+    render(lastSnap, group.collapsed ? null : group);
+    return;
+  }
   if (!byId[id]) {
     // item lives outside the current submap — jump back to cluster view first
     setView({ mode: "cluster", node: null });
@@ -563,6 +671,7 @@ async function poll() {
       // A partial render invalidates the previous display even if the
       // next snapshot happens to revert to the previous cluster state.
       lastHash = "";
+      updateGroups(snap);
       render(snap);
       diffIntoTicker(lastSnap, snap);
       lastHash = hash;

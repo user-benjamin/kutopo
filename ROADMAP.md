@@ -31,9 +31,14 @@ The checklist below turns the review of `5fa0d54` into testable outcomes.
   Close it when the resource disappears.
 - [x] Distinguish a Running pod with a failing Ready condition from a
   ready pod. Preserve stale and terminating status precedence.
-- [ ] Prevent adjacent rows from overlapping. Test the [map layout](static/index.html)
-  with five nodes and at least 17 pods on the first node, then document
-  the largest cluster tested.
+- [x] Prevent adjacent rows from overlapping. The [console tests](tests/console.test.js)
+  cover five nodes with 17 pods on the first node. The [map guide](README.md#navigating-the-map)
+  records synthetic tests up to 100 nodes and 5,000 pods.
+- [ ] Reduce movement when a group grows. Pods keep their slots within
+  a group, but adding a line can shift every row below it. Replay the
+  [17-to-29 pod scale-up](https://github.com/user-benjamin/kutopo/pull/21#issuecomment-7827761767)
+  and measure how many surviving pods move while preserving clear spacing
+  and the operator's zoom.
 
 **Pod stability (optional follow-up after map scalability).** A pod in a
 [crash loop](https://github.com/user-benjamin/kutopo/pull/19#issuecomment-7815028621)

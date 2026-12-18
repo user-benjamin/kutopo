@@ -101,8 +101,10 @@ simple 10-second polling on the free localhost hop; SSE push is deferred.
 **Risks:**
 - client-go verbosity blows estimates → +1 week already budgeted; fake-clientset
   tests allow progress without a live cluster.
-- vis-network layout degrades on large clusters → physics caps and a documented
-  node-count limit in V1.
+- Large inventories can overwhelm the canvas. Keep physics disabled, give each
+  row enough space for its tallest group, and start with collapsible health
+  summaries on large snapshots. Document the [tested snapshot sizes](../../README.md#navigating-the-map)
+  and keep every pod accessible through drill-down.
 
 ## References
 
