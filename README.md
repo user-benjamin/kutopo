@@ -27,6 +27,33 @@ Then open <http://127.0.0.1:8090>. The map refreshes every 10 seconds. The
 server binds localhost only — your kubeconfig's RBAC is the entire auth model,
 exactly as with kubectl.
 
+### If the console doesn't start
+
+Kutopo waits up to 30 seconds for the node and pod caches to sync and both
+watches to connect. Check the context named in the terminal error.
+
+- **Forbidden** identifies the denied operation and resource. Check that
+  your identity can list and watch nodes and pods cluster-wide.
+- **Unauthorized** means the API server rejected the credentials. Refresh
+  your login or check the credentials for that kubeconfig context.
+- **Deadline exceeded** means startup didn't finish in time. Check the
+  API endpoint and network connection, then retry. If a request failed,
+  the message includes its cause.
+
+Run these checks against the same context, adding `--context my-cluster`
+if you selected one explicitly.
+
+```sh
+kubectl auth can-i list nodes
+kubectl auth can-i watch nodes
+kubectl auth can-i list pods --all-namespaces
+kubectl auth can-i watch pods --all-namespaces
+```
+
+After startup, a disconnect leaves the last map visible with a stale
+warning. Kutopo reconnects automatically and clears the warning when both
+watches recover.
+
 ## Navigating the map
 
 Use the arrows in the sidebar to expand or collapse a node. Double-click a

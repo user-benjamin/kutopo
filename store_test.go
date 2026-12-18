@@ -91,11 +91,11 @@ func TestWatchRecovery(t *testing.T) {
 
 func TestOverlappingFailuresAndStreamingList(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s := &Store{offline: make(map[string]bool)}
-		s.disconnected("nodes", syscall.ECONNREFUSED)
+		s := &Store{offline: make(map[string]streamFailure)}
+		s.disconnected("nodes", "watch", syscall.ECONNREFUSED)
 		first := s.staleSince()
 		time.Sleep(time.Minute)
-		s.disconnected("pods", syscall.ECONNREFUSED)
+		s.disconnected("pods", "watch", syscall.ECONNREFUSED)
 		s.connected("nodes")
 		initial := watch.NewRaceFreeFake()
 		stream := s.trackWatch("pods", initial, true)

@@ -48,8 +48,9 @@ color tied to current health.
 
 ### Ship the binary
 
-- [ ] Exercise startup with missing permissions and an unreachable API
-  server. Report the failure clearly and verify recovery after a live disconnect.
+- [x] Exercise [startup failures](startup_test.go) with missing permissions
+  and an unreachable API server. Document [troubleshooting](README.md#if-the-console-doesnt-start)
+  and verify recovery after a live disconnect.
 - [x] Document cluster-wide `list` and `watch` permissions and explain
   watch reconnections in the quickstart.
 - [ ] Add a read-only `docs/rbac.yaml` example.

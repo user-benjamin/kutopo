@@ -1,7 +1,7 @@
 # ADR-0003: client-go informers over per-request Lists
 
 **Date:** 2026-07-16
-**Status:** Accepted, amended 2026-12-16 (watch recovery)
+**Status:** Accepted, amended 2026-12-18 (startup checks)
 **Deciders:** Benjamin Glover
 
 ## Context
@@ -107,6 +107,19 @@ bookmark before clearing that stream's warning.
 This signal describes observed connectivity. A silent stall can remain
 undetected until the transport reports it. A successful reconnect also
 doesn't guarantee every queued update has reached the lister yet.
+
+## Amendment — startup checks (2026-12-18)
+
+A successful list can populate a cache even when the corresponding watch
+is forbidden. Before binding the HTTP listener, require both synced caches
+and both connected watches. Streaming lists still require the initial
+bookmark. Observe the existing informer requests so startup needs no
+additional permission checks against the API server.
+
+Report authentication and authorization failures promptly with the context,
+verb and resource. Allow transient failures to recover within the existing
+30-second deadline. After startup, continue serving cached snapshots and
+tracking interruptions as described above.
 
 ## References
 

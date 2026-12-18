@@ -2,15 +2,19 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/url"
 	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
 	corelisters "k8s.io/client-go/listers/core/v1"
@@ -25,13 +29,18 @@ type Store struct {
 	synced     []cache.InformerSynced
 
 	mu          sync.Mutex
-	offline     map[string]bool
+	offline     map[string]streamFailure
 	streakStart time.Time // first loss until both streams are back
-	lastErrMsg  string
+}
+
+type streamFailure struct {
+	verb string
+	err  error
 }
 
 func NewStore(ctx context.Context, client kubernetes.Interface) (*Store, error) {
-	s := &Store{offline: make(map[string]bool)}
+	// A completed list alone does not prove that the watch is allowed.
+	s := &Store{offline: map[string]streamFailure{"nodes": {}, "pods": {}}}
 	nodes := client.CoreV1().Nodes()
 	pods := client.CoreV1().Pods(metav1.NamespaceAll)
 	nodeInformer, err := trackedInformer(s, client, "nodes", &corev1.Node{}, nodes.List, nodes.Watch)
@@ -58,12 +67,16 @@ func trackedInformer[T runtime.Object](s *Store, client kubernetes.Interface, re
 ) (cache.SharedIndexInformer, error) {
 	lw := &cache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, opts metav1.ListOptions) (runtime.Object, error) {
-			return list(ctx, opts)
+			items, err := list(ctx, opts)
+			if err != nil {
+				s.disconnected(resource, "list", err)
+			}
+			return items, err
 		},
 		WatchFuncWithContext: func(ctx context.Context, opts metav1.ListOptions) (watch.Interface, error) {
 			w, err := open(ctx, opts)
 			if err != nil {
-				s.disconnected(resource, err)
+				s.disconnected(resource, "watch", err)
 				return nil, err
 			}
 			initial := opts.SendInitialEvents != nil && *opts.SendInitialEvents
@@ -72,7 +85,7 @@ func trackedInformer[T runtime.Object](s *Store, client kubernetes.Interface, re
 	}
 	inf := cache.NewSharedIndexInformer(cache.ToListWatcherWithWatchListSemantics(lw, client), obj, 0, nil)
 	err := inf.SetWatchErrorHandler(func(_ *cache.Reflector, err error) {
-		s.disconnected(resource, err)
+		s.disconnected(resource, "", err)
 	})
 	return inf, err
 }
@@ -94,11 +107,11 @@ func (s *Store) trackWatch(resource string, w watch.Interface, initial bool) wat
 				return
 			case event, ok := <-w.ResultChan():
 				if !ok {
-					s.disconnected(resource, nil)
+					s.disconnected(resource, "watch", nil)
 					return
 				}
 				if event.Type == watch.Error {
-					s.disconnected(resource, nil)
+					s.disconnected(resource, "watch", apierrors.FromObject(event.Object))
 				}
 				if initial && event.Type == watch.Bookmark {
 					if m, err := meta.Accessor(event.Object); err == nil && m.GetAnnotations()[metav1.InitialEventsAnnotationKey] == "true" {
@@ -120,21 +133,46 @@ func (s *Store) trackWatch(resource string, w watch.Interface, initial bool) wat
 	return proxy
 }
 
-// WaitForSync blocks until both caches hold a complete initial List, or the
-// context expires. A sync that never completes is almost always RBAC or
-// connectivity, so the error says so — with the watch's own words if we have
-// them.
+// WaitForSync requires both initial caches and both live watches. Only
+// inspect local state here. Client-go owns retries and watch-list fallback.
 func (s *Store) WaitForSync(ctx context.Context) error {
-	if !cache.WaitForCacheSync(ctx.Done(), s.synced...) {
-		s.mu.Lock()
-		msg := s.lastErrMsg
-		s.mu.Unlock()
-		if msg != "" {
-			return fmt.Errorf("timed out syncing cluster state (last watch error: %s)", msg)
+	err := wait.PollUntilContextCancel(ctx, 100*time.Millisecond, true, func(context.Context) (bool, error) {
+		ready := true
+		for _, synced := range s.synced {
+			if !synced() {
+				ready = false
+				break
+			}
 		}
-		return fmt.Errorf("timed out syncing cluster state — check connectivity and RBAC (list/watch on nodes and pods)")
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for resource, failure := range s.offline {
+			switch {
+			case apierrors.IsForbidden(failure.err):
+				return false, fmt.Errorf("forbidden to %s %s — check cluster-wide RBAC for list and watch on nodes and pods", failure.verb, resource)
+			case apierrors.IsUnauthorized(failure.err):
+				return false, fmt.Errorf("unauthorized to %s %s — check kubeconfig credentials", failure.verb, resource)
+			}
+		}
+		return ready && len(s.offline) == 0, nil
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		return err
 	}
-	return nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for resource, failure := range s.offline {
+		if failure.err == nil {
+			continue
+		}
+		// Show the transport cause without the full Kubernetes request URL.
+		var requestErr *url.Error
+		if errors.As(failure.err, &requestErr) {
+			failure.err = requestErr.Err
+		}
+		return fmt.Errorf("syncing cluster state: %w — check API server connectivity (%s %s: %v)", err, failure.verb, resource, failure.err)
+	}
+	return fmt.Errorf("syncing cluster state: %w — check API server connectivity and cluster-wide list/watch access to nodes and pods", err)
 }
 
 func (s *Store) Snapshot(kubeContext string) (*Snapshot, error) {
@@ -149,16 +187,20 @@ func (s *Store) Snapshot(kubeContext string) (*Snapshot, error) {
 	return assembleSnapshot(kubeContext, nodes, pods, s.staleSince()), nil
 }
 
-func (s *Store) disconnected(resource string, err error) {
+func (s *Store) disconnected(resource, verb string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.offline) == 0 {
+	if s.streakStart.IsZero() {
 		s.streakStart = time.Now()
 	}
-	s.offline[resource] = true
-	if err != nil {
-		s.lastErrMsg = fmt.Sprintf("%s: %v", resource, err)
+	// A reflector callback may repeat a request error without its verb.
+	if verb == "" {
+		if s.offline[resource].err != nil {
+			return
+		}
+		verb = "watch"
 	}
+	s.offline[resource] = streamFailure{verb: verb, err: err}
 }
 
 func (s *Store) connected(resource string) {
@@ -167,7 +209,6 @@ func (s *Store) connected(resource string) {
 	delete(s.offline, resource)
 	if len(s.offline) == 0 {
 		s.streakStart = time.Time{}
-		s.lastErrMsg = ""
 	}
 }
 
