@@ -105,6 +105,29 @@ stale until the node returns ready or the pod disappears. An empty
 `spec.nodeName` still means the pod is awaiting placement. This preserves
 the distinction between an unknown node report and an unscheduled pod.
 
+## Amendment — pod readiness and container failures (2026-12-17)
+
+The snapshot now exposes a derived `health` alongside the raw `phase` and
+`readyCondition`. The console uses that single result for the map, sidebar,
+legend, ticker and details. Apply the first matching rule.
+
+1. An assigned node is missing or unready → **Stale**.
+2. Deletion has started → **Terminating**.
+3. The phase is Failed or Succeeded → preserve the terminal result.
+   A missing or unrecognized phase, including Unknown, yields **Unknown**.
+4. For Pending and Running pods, surface the first current waiting reason
+   matching `CrashLoopBackOff`, `ImagePullBackOff` or `ErrImagePull`.
+   Check init containers first, then app containers in reported order.
+5. Other Pending pods remain **Pending**.
+6. For Running pods, use the Pod Ready condition. True yields **Ready**,
+   False yields **Not Ready**, and missing or indeterminate yields **Unknown**.
+
+The ready ratio counts app containers only. A pod with a readiness gate
+can report 1/1 containers ready while Pod Ready is False. Restart totals
+include both init and app containers. The details panel shows current and
+previous terminations separately so an old exit cannot override recovery.
+All fields come from the existing cache.
+
 ## References
 
 - Incident diagnosis session, 2026-07-14 (kind IP-reshuffle → kubelet lockout)
