@@ -73,7 +73,8 @@
     font-size: 14px; color: var(--ink-2); background: transparent; cursor: pointer;
   }
   #tree .toggle:hover { color: var(--ink); background: var(--baseline); }
-  #tree .name { overflow: hidden; text-overflow: ellipsis; }
+  #tree .name { display: flex; min-width: 0; }
+  #tree .name > span { overflow: hidden; text-overflow: ellipsis; }
   #tree .tpod { padding-left: 44px; }
   #tree .tpod .dot { width: 8px; height: 8px; }
   #tree .count { color: var(--ink-muted); font-weight: 400; }
@@ -239,17 +240,17 @@ const priority = ["Failed", "CrashLoopBackOff", "ImagePullBackOff", "ErrImagePul
                   "Stale", "Unknown", "NotReady", "Pending", "Terminating", "Succeeded", "Ready"];
 
 function anchorVertex(group, x, y, big) {
-  const { id, node, label, pods, collapsed, counts } = group;
+  const { id, name, node, label, pods, collapsed, counts } = group;
   const summary = collapsed && !big;
   const limit = summary ? 19 : 38;
-  let lines = [truncate(label, limit)];
+  const lines = !node && name ? ["Missing node", truncate(name, limit)] : [truncate(label, limit)];
   let border = node ? C("--status-good") : C("--ink-muted");
   if (summary) {
     lines.push((counts.Ready || 0) + "/" + pods.length + " ready");
     const status = priority.find(key => counts[key]);
     if (status && status !== "Ready") {
       lines.push(counts[status] + " " + STATUS[status].label);
-      border = STATUS[status].color;
+      if (status !== "Succeeded") border = STATUS[status].color;
     }
   } else if (node) {
     lines.push(truncate((node.roles || []).join(",") || "worker", limit));
@@ -299,7 +300,7 @@ function updateGroups(snap) {
   function add(name, node) {
     const id = node ? "node:" + name : "group:" + name;
     const label = node ? name : name ? "Missing node: " + name : "Unscheduled";
-    next.set(name, { id, label, node, pods: [], counts: {}, slots: new Map() });
+    next.set(name, { id, name, label, node, pods: [], counts: {}, slots: new Map() });
   }
   for (const n of snap.nodes) add(n.name, n);
   for (const p of snap.pods) {
@@ -431,6 +432,11 @@ function render(snap, focusGroup) {
   }
 }
 
+// Let only the prefix shrink so the replica suffix stays visible at any width.
+function treeName(name) {
+  return '<span class="name"><span>' + esc(name.slice(0, -6)) + "</span>" + esc(name.slice(-6)) + "</span>";
+}
+
 function renderTree(snap, groups) {
   const tree = document.getElementById("tree");
   let html = '<div class="troot">context: ' + esc(snap.context) + "</div>";
@@ -440,10 +446,10 @@ function renderTree(snap, groups) {
       ? '<span class="dot" style="background:' +
         (node.ready ? C("--status-good") : C("--status-critical")) + '"></span>'
       : '<span class="dot stale"></span>';
-    html += '<div class="titem tnode" data-id="' + esc(id) + '">' +
+    html += '<div class="titem tnode" data-id="' + esc(id) + '" title="' + esc(label) + '">' +
       '<button class="toggle" aria-expanded="' + expanded + '" aria-label="' +
       (expanded ? "Collapse " : "Expand ") + esc(label) + '">' + (expanded ? "▾" : "▸") + '</button>' +
-      dot + '<span class="name" title="' + esc(label) + '">' + esc(label) + '</span>' +
+      dot + treeName(label) +
       '<span class="count">(' + pods.length + ")</span></div>";
     if (!expanded) continue;
     for (const p of pods) {
@@ -451,8 +457,8 @@ function renderTree(snap, groups) {
       const pdot = st.dashed
         ? '<span class="dot stale"></span>'
         : '<span class="dot" style="background:' + st.color + '"></span>';
-      html += '<div class="titem tpod" title="' + st.label + '" data-id="' + esc(podId(p)) + '">' +
-        pdot + esc(p.name) + "</div>";
+      html += '<div class="titem tpod" title="' + esc(p.namespace + "/" + p.name) + ' · ' + st.label +
+        '" data-id="' + esc(podId(p)) + '">' + pdot + treeName(p.name) + "</div>";
     }
   }
   tree.innerHTML = html;

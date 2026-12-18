@@ -36,7 +36,8 @@ back on screen. Pods keep their slots within a group across refreshes.
 
 If the first nonempty snapshot has more than 16 groups or 200 pods, the
 map starts collapsed. Each summary shows the ready count and highlights
-the highest-priority remaining pod state. Hover for the full breakdown.
+the highest-priority remaining pod state. Completed jobs appear in the
+counts and leave a healthy node's border green. Hover for the full breakdown.
 **Expand all** and **Collapse all** apply to the whole cluster.
 
 We tested the layout in Chrome with synthetic snapshots of 3 nodes and

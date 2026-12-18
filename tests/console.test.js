@@ -110,7 +110,7 @@ test("readiness changes update the map, legend, tree, panel and ticker without a
   assert.equal(nodesDS.get("pod:prod/api").color.background, "--status-good");
   await ui.poll({ nodes: [node], pods: [{ ...pod, health: "NotReady", readyCondition: "False" }] });
   assert.equal(nodesDS.get("pod:prod/api").color.background, "--status-warning");
-  assert.match(elements.tree.innerHTML, /title="Not Ready"/);
+  assert.match(elements.tree.innerHTML, /title="prod\/api · Not Ready"/);
   assert.match(elements.legend.innerHTML, /Not Ready <span class="count">1/);
   assert.match(elements.panel.innerHTML, /phase<\/dt><dd>Running/);
   assert.match(elements.panel.innerHTML, /pod ready<\/dt><dd>False/);
@@ -211,6 +211,44 @@ test("collapsed summaries track health and preserve totals through drill-down an
   assert.match(nodesDS.get(id).label, /20\/20 ready$/);
   assert.equal(nodesDS.get(id).color.border, "--status-good");
   assert.equal(ui.network.fitted, fitted, "health updates must preserve pan and zoom");
+});
+
+test("successful jobs remain visible without changing the healthy node border", async () => {
+  const ui = consoleUI();
+  const snap = inventory(25, 20);
+  const summary = () => ui.nodesDS.get("node:worker-0");
+  snap.pods[0].health = "Succeeded";
+  await ui.poll(snap);
+  assert.match(summary().label, /19\/20 ready\n1 Completed/);
+  assert.equal(summary().color.border, "--status-good");
+  snap.pods[1].health = "Failed";
+  await ui.poll(snap);
+  assert.match(summary().label, /1 Failed/);
+  assert.match(summary().title, /1 Completed/);
+  assert.equal(summary().color.border, "--status-critical");
+  snap.pods[1].health = "Ready";
+  snap.nodes[0].ready = false;
+  await ui.poll(snap);
+  assert.match(summary().label, /NOT READY/);
+  assert.equal(summary().color.border, "--status-critical");
+});
+
+test("missing nodes and long replicas retain distinguishing suffixes and full hover names", async () => {
+  const ui = consoleUI();
+  const missing = "production-west-worker-pool-000042";
+  const pods = ["abcde", "fghij"].map(suffix => ({
+    ...pod, name: "payments-background-worker-7dcd9b8b9f-" + suffix, node: missing, health: "Stale",
+  }));
+  await ui.poll({ nodes: [], pods });
+  const tree = ui.elements.tree.innerHTML;
+  for (const p of pods) {
+    assert.ok(tree.includes('title="prod/' + p.name + ' · Stale"'));
+    assert.ok(tree.includes("</span>" + p.name.slice(-6) + "</span>"));
+  }
+  ui.elements["fold-all"].onclick();
+  const box = ui.nodesDS.get("group:" + missing);
+  assert.match(box.label, /^Missing node\nproduction-w…000042\n/);
+  assert.ok(box.title.includes(missing));
 });
 
 test("a 5,000-pod inventory opens folded, supports selective expansion and fits the whole map", async () => {
