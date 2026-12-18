@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,13 +32,37 @@ type Store struct {
 	synced     []cache.InformerSynced
 
 	mu          sync.Mutex
+	started     bool
 	offline     map[string]streamFailure
 	streakStart time.Time // first loss until both streams are back
 }
 
 type streamFailure struct {
-	verb string
-	err  error
+	verb         string
+	err          error
+	denialLogged bool
+}
+
+func (f streamFailure) accessError(resource string) error {
+	switch {
+	case apierrors.IsForbidden(f.err):
+		// Kubernetes puts the user in the status message, not a separate
+		// field. Keep only the quoted identity from the standard denial.
+		var identity string
+		var status apierrors.APIStatus
+		if errors.As(f.err, &status) {
+			_, rest, _ := strings.Cut(status.Status().Message, "User ")
+			quoted, err := strconv.QuotedPrefix(rest)
+			if err == nil && strings.HasPrefix(quoted, `"`) && strings.HasPrefix(rest[len(quoted):], " cannot ") {
+				user, _ := strconv.Unquote(quoted)
+				identity = fmt.Sprintf(" for user %q", user)
+			}
+		}
+		return fmt.Errorf("forbidden to %s %s%s — check cluster-wide RBAC for list and watch on nodes and pods", f.verb, resource, identity)
+	case apierrors.IsUnauthorized(f.err):
+		return fmt.Errorf("unauthorized to %s %s — check kubeconfig credentials", f.verb, resource)
+	}
+	return nil
 }
 
 func NewStore(ctx context.Context, client kubernetes.Interface) (*Store, error) {
@@ -147,14 +174,15 @@ func (s *Store) WaitForSync(ctx context.Context) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		for resource, failure := range s.offline {
-			switch {
-			case apierrors.IsForbidden(failure.err):
-				return false, fmt.Errorf("forbidden to %s %s — check cluster-wide RBAC for list and watch on nodes and pods", failure.verb, resource)
-			case apierrors.IsUnauthorized(failure.err):
-				return false, fmt.Errorf("unauthorized to %s %s — check kubeconfig credentials", failure.verb, resource)
+			if err := failure.accessError(resource); err != nil {
+				return false, err
 			}
 		}
-		return ready && len(s.offline) == 0, nil
+		if !ready || len(s.offline) != 0 {
+			return false, nil
+		}
+		s.started = true
+		return true, nil
 	})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		return err
@@ -189,26 +217,43 @@ func (s *Store) Snapshot(kubeContext string) (*Snapshot, error) {
 
 func (s *Store) disconnected(resource, verb string, err error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	failure := s.offline[resource]
 	if s.streakStart.IsZero() {
 		s.streakStart = time.Now()
 	}
 	// A reflector callback may repeat a request error without its verb.
 	if verb == "" {
-		if s.offline[resource].err != nil {
+		if failure.err != nil {
+			s.mu.Unlock()
 			return
 		}
 		verb = "watch"
 	}
-	s.offline[resource] = streamFailure{verb: verb, err: err}
+	failure.verb, failure.err = verb, err
+	// WaitForSync reports startup errors. Afterwards report each denial
+	// once, even when retries alternate between list and watch failures.
+	var denial error
+	if s.started && !failure.denialLogged {
+		denial = failure.accessError(resource)
+		failure.denialLogged = denial != nil
+	}
+	s.offline[resource] = failure
+	s.mu.Unlock()
+	if denial != nil {
+		log.Printf("kutopo: %v — retrying", denial)
+	}
 }
 
 func (s *Store) connected(resource string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	report := s.offline[resource].denialLogged
 	delete(s.offline, resource)
 	if len(s.offline) == 0 {
 		s.streakStart = time.Time{}
+	}
+	s.mu.Unlock()
+	if report {
+		log.Printf("kutopo: %s watch recovered", resource)
 	}
 }
 

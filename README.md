@@ -32,8 +32,9 @@ exactly as with kubectl.
 Kutopo waits up to 30 seconds for the node and pod caches to sync and both
 watches to connect. Check the context named in the terminal error.
 
-- **Forbidden** identifies the denied operation and resource. Check that
-  your identity can list and watch nodes and pods cluster-wide.
+- **Forbidden** identifies the denied operation, resource and user when
+  Kubernetes includes the user in its standard denial message. Check that
+  this identity can list and watch nodes and pods cluster-wide.
 - **Unauthorized** means the API server rejected the credentials. Refresh
   your login or check the credentials for that kubeconfig context.
 - **Deadline exceeded** means startup didn't finish in time. Check the
@@ -52,7 +53,9 @@ kubectl auth can-i watch pods --all-namespaces
 
 After startup, a disconnect leaves the last map visible with a stale
 warning. Kutopo reconnects automatically and clears the warning when both
-watches recover.
+watches recover. If Kubernetes denies access during a reconnect, check
+the terminal. Kutopo logs the first denial for each affected resource
+and reports when its watch reconnects.
 
 ## Navigating the map
 
