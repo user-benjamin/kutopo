@@ -35,6 +35,12 @@ The checklist below turns the review of `5fa0d54` into testable outcomes.
   with five nodes and at least 17 pods on the first node, then document
   the largest cluster tested.
 
+**Pod stability (optional follow-up after map scalability).** A pod in a
+[crash loop](https://github.com/user-benjamin/kutopo/pull/19#issuecomment-7815028621)
+can briefly report Ready and stay green on the map until the next poll.
+Explore a separate indicator for repeated restarts while keeping the pod
+color tied to current health.
+
 ### Ship the binary
 
 - [ ] Exercise startup with missing permissions and an unreachable API
