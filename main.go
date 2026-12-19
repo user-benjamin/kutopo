@@ -56,7 +56,7 @@ func main() {
 	syncCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if err := store.WaitForSync(syncCtx); err != nil {
-		fmt.Fprintf(os.Stderr, "kutopo: %v\n", err)
+		fmt.Fprintf(os.Stderr, "kutopo: context %q: %v\n", contextName, err)
 		os.Exit(1)
 	}
 	log.Printf("kutopo: cache synced — steady-state API traffic is now watch-only")
