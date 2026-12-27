@@ -23,3 +23,5 @@ jobs:
         run: go test ./...
       - name: Console regression tests
         run: node --test tests/console.test.js
+      - name: Browser regression test
+        run: node --test tests/browser.test.js

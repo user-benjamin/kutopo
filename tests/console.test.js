@@ -19,6 +19,8 @@ const populated = { nodes: [node], pods: [pod] };
 
 function consoleUI() {
   const elements = {};
+  const handlers = {};
+  const timers = new Set();
   function element() {
     const classes = new Set();
     return {
@@ -31,11 +33,13 @@ function consoleUI() {
     document: { getElementById: id => elements[id] ??= element(), createElement: element },
     getComputedStyle: () => ({ getPropertyValue: name => name }),
     vis: { DataSet, Network: class {
-      on() {}
+      on(event, fn) { handlers[event] = fn; }
       setSize() {}
       redraw() {}
       fit({ nodes }) { this.fitted = nodes; }
     } },
+    setTimeout(fn) { timers.add(fn); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
     setInterval() {},
     fetch: async () => ({ ok: true, json: async () => context.snapshot }),
   });
@@ -43,12 +47,57 @@ function consoleUI() {
   vm.runInContext(script.replace(/^poll\(\);$/m, ""), context);
   return {
     elements, ...vm.runInContext("({ nodesDS, edgesDS, network, showPanel, setView })", context),
+    click(id, event = "click") { handlers[event]({ nodes: id ? [id] : [] }); },
+    flushTimers() {
+      for (const fn of [...timers]) {
+        timers.delete(fn);
+        fn();
+      }
+    },
     async poll(snapshot) {
       context.snapshot = { context: "test", fetchedAt: new Date().toISOString(), ...snapshot };
       await context.poll();
     },
   };
 }
+
+test("node details wait for a single click and never override a later action", async () => {
+  const ui = consoleUI();
+  await ui.poll(populated);
+  const open = () => ui.elements.panel?.classList.contains("open");
+  ui.click("node:worker");
+  assert.ok(!open());
+  ui.flushTimers();
+  assert.ok(open());
+  ui.click(null);
+  assert.ok(!open());
+
+  ui.click("node:worker");
+  ui.click("pod:prod/api");
+  assert.ok(open());
+  ui.flushTimers();
+  assert.match(ui.elements.panel.innerHTML, /<h2>api<\/h2>/);
+  // Switching an already open panel doesn't resize the canvas.
+  ui.click("node:worker");
+  assert.match(ui.elements.panel.innerHTML, /<h2>worker<\/h2>/);
+  ui.click(null);
+  ui.click("node:worker");
+  ui.click("node:worker");
+  ui.click("node:worker", "doubleClick");
+  ui.flushTimers();
+  assert.ok(!open());
+  assert.match(ui.elements.crumb.innerHTML, /crumb-up/);
+});
+
+test("shortened pod labels keep distinct prefixes and the full name on hover", async () => {
+  const ui = consoleUI();
+  const pods = ["kube-scheduler", "kube-controller-manager"].map(name =>
+    ({ ...pod, name: name + "-demo-control-plane", restarts: 2 }));
+  await ui.poll({ nodes: [node], pods });
+  const [first, second] = pods.map(p => ui.nodesDS.get("pod:prod/" + p.name));
+  assert.notEqual(first.label, second.label);
+  assert.equal(first.title, "prod/" + pods[0].name + "\nReady");
+});
 
 test("empty startup and removal clear the map, sidebar and open details", async () => {
   const ui = consoleUI();
@@ -140,7 +189,7 @@ test("surface current failures and distinguish previous exits from current state
     assert.match(ui.elements.panel.innerHTML, /OOMKilled &lt;test&gt; · exit 137/);
   }
   await ui.poll({ nodes: [node], pods: [{ ...pod, health: "unrecognized" }] });
-  assert.equal(ui.nodesDS.get("pod:prod/api").title, "prod/api<br>Unknown");
+  assert.equal(ui.nodesDS.get("pod:prod/api").title, "prod/api\nUnknown");
 });
 
 function inventory(count, perNode) {
@@ -156,7 +205,8 @@ test("the tallest group reserves space above the next row, including pod 17", as
   snap.pods = snap.pods.filter(p => p.node === "worker-0");
   await ui.poll(snap);
   const last = ui.nodesDS.get("pod:prod/worker-0-api-16");
-  const next = ui.nodesDS.get("node:worker-4");
+  const next = ui.nodesDS.get("node:worker-3");
+  assert.equal(next.y, ui.nodesDS.get("node:worker-4").y);
   assert.equal(last.x, next.x);
   assert.ok(next.y - last.y >= 80, "clearance was " + (next.y - last.y));
   const crowded = inventory(5, 35);
