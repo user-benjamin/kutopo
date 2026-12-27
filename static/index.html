@@ -282,13 +282,25 @@ function anchorVertex(group, x, y, big) {
   };
 }
 
+function podLabel(p, big) {
+  const suffix = p.restarts > 0 ? " ↺" + p.restarts : "";
+  const limit = (big ? 22 : 16) - suffix.length;
+  // The node box already names the host. Give that space to the component
+  // when a name like kube-apiserver-<node> would otherwise be truncated.
+  const host = "-" + p.node;
+  if (p.node && p.name.length > limit && p.name.endsWith(host)) {
+    const component = p.name.slice(0, -host.length);
+    return (component.length > limit ? component.slice(0, limit - 1) + "…" : component) + suffix;
+  }
+  return truncate(p.name, limit) + suffix;
+}
+
 function vertexForPod(p, pos, big) {
   const st = STATUS[podStatus(p)];
-  const suffix = p.restarts > 0 ? " ↺" + p.restarts : "";
   return {
     id: podId(p),
     title: p.namespace + "/" + p.name + "\n" + st.label,
-    label: truncate(p.name, (big ? 22 : 16) - suffix.length) + suffix,
+    label: podLabel(p, big),
     shape: "dot", size: big ? 11 : 8,
     x: pos.x, y: pos.y,
     font: { color: C("--ink-2"), face: "monospace", size: big ? 14 : 13 },

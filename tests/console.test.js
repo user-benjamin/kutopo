@@ -99,6 +99,31 @@ test("shortened pod labels keep distinct prefixes and the full name on hover", a
   assert.equal(first.title, "prod/" + pods[0].name + "\nReady");
 });
 
+test("control-plane labels stay distinct as restart counts grow", async () => {
+  const ui = consoleUI();
+  const host = { ...node, name: "kutopo-demo-control-plane" };
+  const components = ["kube-apiserver", "kube-controller-manager", "kube-scheduler"];
+  for (const restarts of [0, 2, 10, 100, 10000]) {
+    const pods = components.map(component => ({
+      ...pod, node: host.name, name: component + "-" + host.name, restarts,
+    }));
+    await ui.poll({ nodes: [host], pods });
+    for (const p of pods) {
+      const id = "pod:prod/" + p.name;
+      const { label, title } = ui.nodesDS.get(id);
+      assert.ok(label.startsWith(p.name.slice(0, 8)), label);
+      assert.ok(label.length <= 16, label);
+      if (restarts) assert.ok(label.endsWith("↺" + restarts), label);
+      assert.equal(title, "prod/" + p.name + "\nReady");
+      ui.showPanel(id);
+      assert.ok(ui.elements.panel.innerHTML.includes("<h2>" + p.name + "</h2>"));
+    }
+  }
+  ui.setView({ mode: "node", node: host.name });
+  const id = "pod:prod/kube-apiserver-" + host.name;
+  assert.equal(ui.nodesDS.get(id).label, "kube-apiserver ↺10000");
+});
+
 test("empty startup and removal clear the map, sidebar and open details", async () => {
   const ui = consoleUI();
   await ui.poll(empty);
