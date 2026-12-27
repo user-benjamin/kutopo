@@ -39,6 +39,10 @@ The checklist below turns the review of `5fa0d54` into testable outcomes.
   [17-to-29 pod scale-up](https://github.com/user-benjamin/kutopo/pull/21#issuecomment-7827761767)
   and measure how many surviving pods move while preserving clear spacing
   and the operator's zoom.
+- [ ] Improve label readability on larger maps and narrow screens. Replay
+  the [9- and 16-node cases](https://github.com/user-benjamin/kutopo/pull/26#issuecomment-8126924585)
+  at 1600px and the four-node demo at 1024px. Test which labels to show
+  at each zoom level while keeping failures visible and labels separate.
 
 **Pod stability (optional follow-up after map scalability).** A pod in a
 [crash loop](https://github.com/user-benjamin/kutopo/pull/19#issuecomment-7815028621)

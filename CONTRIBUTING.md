@@ -35,11 +35,18 @@ rebuild and restart to see UI changes.
 go vet ./...
 go test ./...
 node --test tests/console.test.js
+node --test tests/browser.test.js
 ```
 
-The console tests use Node's built-in test runner and the vendored vis-network
-data set. They need no package installation. Building and running kutopo
-still requires only Go and a kubeconfig.
+Both console suites use Node's built-in test runner and the vendored
+vis-network library. Neither needs a cluster or any npm packages.
+The browser test launches headless Chrome in a temporary profile and
+checks a four-node fixture with 37 pods. It exercises single and double
+clicks, hover text and fitted label size. Set `CHROME_BIN` to the Chrome
+or Chromium executable if it isn't at the default macOS location or
+available as `google-chrome` on your PATH.
+
+Building and running kutopo still requires only Go and a kubeconfig.
 
 Logic that touches the Kubernetes API should be testable against the client-go
 fake clientset (`k8s.io/client-go/kubernetes/fake`) — no live cluster required.

@@ -7,6 +7,7 @@
 <script src="vis-network.min.js"></script>
 <style>
   :root {
+    color-scheme: dark;
     --page: #0d0d0d;
     --surface: #1a1a19;
     --surface-raised: #232322;
@@ -82,6 +83,12 @@
   /* map area */
   #graphwrap { flex: 1; position: relative; min-width: 0; }
   #graph { position: absolute; inset: 44px 0 0; }
+  #graph .vis-tooltip {
+    max-width: min(360px, 90%); padding: 8px 10px;
+    color: var(--ink); background: var(--surface-raised);
+    border: 1px solid var(--baseline); border-radius: 6px;
+    font: 13px/1.5 system-ui, sans-serif; white-space: pre-line; overflow-wrap: anywhere;
+  }
   #crumb {
     position: absolute; top: 10px; left: 12px; z-index: 5;
     font-size: 12px; color: var(--ink-2);
@@ -229,6 +236,7 @@ let lastSnap = null;
 let view = { mode: "cluster", node: null }; // or { mode: "node", node: "<name>" }
 let viewChanged = true;
 let panelId = null;
+let pendingDetails = null;
 let errorLogged = false;
 let staleLogged = false;
 
@@ -262,28 +270,45 @@ function anchorVertex(group, x, y, big) {
   const background = C(node ? "--surface-raised" : "--surface");
   return {
     id, x, y, label: lines.join("\n"),
-    title: [esc(label), ...priority.filter(key => counts[key]).map(key => counts[key] + " " + STATUS[key].label)].join("<br>"),
+    title: [label, ...priority.filter(key => counts[key]).map(key => counts[key] + " " + STATUS[key].label)].join("\n"),
     shape: "box", margin: big ? 14 : 10,
-    font: { color: C("--ink"), face: "monospace", size: summary ? 17 : big ? 14 : 12, multi: false },
-    color: { background, border, highlight: { background, border: C("--ink-2") } },
+    font: { color: C("--ink"), face: "monospace", size: summary ? 17 : 15, multi: false },
+    color: {
+      background, border,
+      hover: { background: C("--baseline"), border },
+      highlight: { background, border: C("--ink-2") },
+    },
     shapeProperties: { borderDashes: node ? false : [4, 4] },
   };
 }
 
+function podLabel(p, big) {
+  const suffix = p.restarts > 0 ? " ↺" + p.restarts : "";
+  const limit = (big ? 22 : 16) - suffix.length;
+  // The node box already names the host. Give that space to the component
+  // when a name like kube-apiserver-<node> would otherwise be truncated.
+  const host = "-" + p.node;
+  if (p.node && p.name.length > limit && p.name.endsWith(host)) {
+    const component = p.name.slice(0, -host.length);
+    return (component.length > limit ? component.slice(0, limit - 1) + "…" : component) + suffix;
+  }
+  return truncate(p.name, limit) + suffix;
+}
+
 function vertexForPod(p, pos, big) {
   const st = STATUS[podStatus(p)];
-  const suffix = p.restarts > 0 ? "  ↺" + p.restarts : "";
   return {
     id: podId(p),
-    title: esc(p.namespace + "/" + p.name) + "<br>" + st.label,
-    label: truncate(p.name, (big ? 26 : 20) - suffix.length) + suffix,
+    title: p.namespace + "/" + p.name + "\n" + st.label,
+    label: podLabel(p, big),
     shape: "dot", size: big ? 11 : 8,
     x: pos.x, y: pos.y,
-    font: { color: C("--ink-2"), face: "monospace", size: big ? 12 : 10 },
+    font: { color: C("--ink-2"), face: "monospace", size: big ? 14 : 13 },
     scaling: { label: { drawThreshold: 7 } },
     color: {
       background: st.dashed ? C("--surface") : st.color,
       border: st.color,
+      hover: { background: st.color, border: C("--ink") },
       highlight: { background: st.color, border: C("--ink") },
     },
     shapeProperties: st.dashed ? { borderDashes: [4, 4] } : { borderDashes: false },
@@ -351,8 +376,10 @@ function layout() {
   const big = view.mode === "node";
   const visible = big ? [groups.get(view.node)] : [...groups.values()];
   const compact = !big && visible.every(g => g.collapsed);
-  // Summary boxes need half the width of the three-column pod grids.
-  const columns = Math.max(4, Math.ceil(Math.sqrt(visible.length * (compact ? 0.85 : 1.3))));
+  // Balance expanded groups across rows instead of forcing four wide
+  // columns on small clusters. Keep the denser grid for summaries.
+  const columns = compact ? Math.max(4, Math.ceil(Math.sqrt(visible.length * 0.85)))
+                          : Math.ceil(Math.sqrt(visible.length));
   const across = big ? 6 : 3;
   let y = 0, nextY = 0;
   visible.forEach((group, i) => {
@@ -533,7 +560,13 @@ function diffIntoTicker(prev, next) {
 
 /* ---------- detail panel ---------- */
 
+function cancelPendingDetails() {
+  if (pendingDetails !== null) clearTimeout(pendingDetails);
+  pendingDetails = null;
+}
+
 function closePanel() {
+  cancelPendingDetails();
   panelId = null;
   document.getElementById("panel").classList.remove("open");
 }
@@ -555,6 +588,7 @@ function containerDetails(c) {
 }
 
 function showPanel(id) {
+  cancelPendingDetails();
   const panel = document.getElementById("panel");
   const entry = byId[id];
   if (!entry) return closePanel();
@@ -616,14 +650,25 @@ document.getElementById("fit").onclick = () => fitMap();
 window.addEventListener("resize", () => fitMap());
 
 document.getElementById("fold-all").onclick = () => {
+  cancelPendingDetails();
   collapseByDefault = [...groups.values()].some(g => !g.collapsed);
   for (const g of groups.values()) g.collapsed = collapseByDefault;
   viewChanged = true;
   render(lastSnap);
 };
 
-network.on("selectNode", params => showPanel(params.nodes[0]));
-network.on("deselectNode", closePanel);
+network.on("click", params => {
+  cancelPendingDetails();
+  const id = params.nodes[0];
+  if (!id) return closePanel();
+  // Opening the panel resizes the canvas. Keep the target still for
+  // vis-network's 300 ms double-tap interval. Pods open immediately.
+  if (!panelId && view.mode === "cluster" && id.startsWith("node:")) {
+    pendingDetails = setTimeout(() => showPanel(id), 320);
+  } else {
+    showPanel(id);
+  }
+});
 
 network.on("doubleClick", params => {
   const id = params.nodes[0];
@@ -639,6 +684,7 @@ document.getElementById("tree").addEventListener("click", e => {
   if (!item) return;
   const id = item.dataset.id;
   if (e.target.closest(".toggle")) {
+    cancelPendingDetails();
     const name = id.slice(id.indexOf(":") + 1);
     const group = groups.get(name);
     group.collapsed = (view.mode === "node" && name === view.node) || !group.collapsed;
