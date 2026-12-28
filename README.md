@@ -63,6 +63,12 @@ remain in effect.
 kubectl --context admin-context delete clusterrolebinding kutopo-reader-viewer
 ```
 
+Deleting the binding affects new requests. A running kutopo can keep
+receiving updates until its existing watches close. Kutopo requests a
+5–10 minute timeout for each watch, and Kubernetes checks permissions
+again on reconnect. To stop updates immediately, stop the viewer's
+kutopo process.
+
 ### If the console doesn't start
 
 Kutopo waits up to 30 seconds for the node and pod caches to sync and both
