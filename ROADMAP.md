@@ -57,7 +57,8 @@ color tied to current health.
   and verify recovery after a live disconnect.
 - [x] Document cluster-wide `list` and `watch` permissions and explain
   watch reconnections in the quickstart.
-- [ ] Add a read-only `docs/rbac.yaml` example.
+- [x] Add a [read-only ClusterRole](docs/rbac.yaml) and document how to
+  [grant, verify and revoke access](README.md#read-only-access).
 - [x] Add [watch recovery tests](store_test.go), [snapshot tests](topology_test.go)
   and [console regression tests](tests/console.test.js) for failure cases.
 - [ ] Add a kind end-to-end test covering placement, readiness changes and deletion.

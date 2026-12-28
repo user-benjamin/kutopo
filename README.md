@@ -14,8 +14,9 @@ running on which node, and can I trust what I'm seeing?"*
 
 ## Quickstart
 
-Requires a kubeconfig with read-only `list` and `watch` permissions on nodes
-and on pods across all namespaces.
+Requires a kubeconfig with `list` and `watch` permissions on nodes and
+on pods across all namespaces. See [Read-only access](#read-only-access)
+if your identity needs a grant.
 
 ```sh
 go build -o kutopo .
@@ -26,6 +27,41 @@ go build -o kutopo .
 Then open <http://127.0.0.1:8090>. The map refreshes every 10 seconds. The
 server binds localhost only — your kubeconfig's RBAC is the entire auth model,
 exactly as with kubectl.
+
+### Read-only access
+
+If the four [permission checks](#if-the-console-doesnt-start) already
+return `yes`, skip this step. Otherwise, ask a cluster administrator to
+review [docs/rbac.yaml](docs/rbac.yaml). The `kutopo-reader` ClusterRole
+allows reading full node and pod objects across the cluster, including
+pod specifications. It grants no writes or access to Secrets, pod logs
+or exec.
+
+The manifest defines only the role. An administrator can create it from
+the repository root. Replace `admin-context` with the administrator's
+context for the target cluster. If the role already exists, review its
+rules before binding it.
+
+```sh
+kubectl --context admin-context create -f docs/rbac.yaml
+```
+
+Use a [ClusterRoleBinding](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#rolebinding-and-clusterrolebinding)
+to grant access across the cluster. Replace `viewer@example.com` with
+the username reported by `kubectl auth whoami` in the viewer's context.
+
+```sh
+kubectl --context admin-context create clusterrolebinding kutopo-reader-viewer \
+  --clusterrole=kutopo-reader --user='viewer@example.com'
+```
+
+Run the checks below as the viewer to verify access. To revoke this
+grant, the administrator can remove the example binding. Other bindings
+remain in effect.
+
+```sh
+kubectl --context admin-context delete clusterrolebinding kutopo-reader-viewer
+```
 
 ### If the console doesn't start
 
@@ -124,8 +160,7 @@ The [path to V1](ROADMAP.md) tracks the remaining work on the node map
 and a proposal for Service and application views. [SCOPE.md](SCOPE.md)
 defines what ships in V1.
 
-- **V1:** `kubectl-` plugin naming, multi-OS release binaries, kind e2e,
-  `docs/rbac.yaml` sample.
+- **V1:** `kubectl-` plugin naming, multi-OS release binaries and kind e2e.
 - **Post-V1:** krew distribution.
 - **V2 (explicitly out of V1 scope):** SSE live push, namespace filtering,
   multi-cluster, in-cluster deployment mode with a real auth story.
