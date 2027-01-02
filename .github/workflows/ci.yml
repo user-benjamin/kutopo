@@ -25,3 +25,18 @@ jobs:
         run: node --test tests/console.test.js
       - name: Browser regression test
         run: node --test tests/browser.test.js
+
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install kind
+        run: |
+          GOBIN="$RUNNER_TEMP/bin" go install sigs.k8s.io/kind@v0.29.0
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Test live pod placement, readiness and deletion
+        run: node --test tests/kind.e2e.js

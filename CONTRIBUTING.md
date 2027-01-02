@@ -51,6 +51,23 @@ Building and running kutopo still requires only Go and a kubeconfig.
 Logic that touches the Kubernetes API should be testable against the client-go
 fake clientset (`k8s.io/client-go/kubernetes/fake`) — no live cluster required.
 
+### End-to-end test on kind
+
+With Docker running and Go, Node.js 20+, kubectl and kind on your PATH,
+run this from the repository root. CI runs it in a separate job.
+
+```sh
+node --test tests/kind.e2e.js
+```
+
+The test builds kutopo and creates a two-node kind cluster with a
+temporary kubeconfig. It checks `/api/topology` against the scheduled
+worker, toggles a BusyBox pod's readiness probe in both directions,
+then deletes the pod and verifies that it disappears. The test stops
+kutopo and deletes its cluster on success or failure. If interrupted,
+use the generated name in the test output with
+`kind delete cluster --name <name>`.
+
 ## Style
 
 - Go: `gofmt`-clean, `go vet`-clean, standard library first. There is no web
