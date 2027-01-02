@@ -61,7 +61,8 @@ color tied to current health.
   [grant, verify and revoke access](README.md#read-only-access).
 - [x] Add [watch recovery tests](store_test.go), [snapshot tests](topology_test.go)
   and [console regression tests](tests/console.test.js) for failure cases.
-- [ ] Add a kind end-to-end test covering placement, readiness changes and deletion.
+- [x] Add a [kind end-to-end test](tests/kind.e2e.js) covering placement,
+  readiness changes and deletion. See the [local instructions](CONTRIBUTING.md#end-to-end-test-on-kind).
 - [ ] Package `kubectl-kutopo` with GoReleaser for the supported platforms.
   Verify plugin discovery, context selection and the embedded UI from
   the release artifacts. Submit to krew after V1.
